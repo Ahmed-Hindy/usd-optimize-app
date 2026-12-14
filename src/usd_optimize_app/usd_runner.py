@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Event
-from typing import Any
+from threading import Event, Lock, Thread
+from typing import Any, TextIO
 
 from usd_optimize_app.errors import OptimizeError
 from usd_optimize_app.models import OptimizeRequest, OptimizeResult
@@ -43,6 +45,16 @@ class WorkerJob:
     log_path: Path
     write_output: bool
     cancel_event: Event | None = None
+    inspection_path: Path | None = None
+    on_output: Callable[[str], None] | None = None
+
+
+def _file_size(path: Path) -> int | None:
+    """Return optional size metadata without failing a successful job."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def run_optimization(request: OptimizeRequest) -> OptimizeResult:
@@ -105,6 +117,7 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResult:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
+    input_size_bytes = _file_size(input_path)
     worker_execution = _run_worker_process(
         WorkerJob(
             runtime_root=status.runtime_root,
@@ -114,6 +127,8 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResult:
             log_path=log_path,
             write_output=request.write_output,
             cancel_event=request.cancel_event,
+            inspection_path=request.inspection_path,
+            on_output=request.on_output,
         )
     )
 
@@ -131,6 +146,8 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResult:
         worker_output=worker_execution.worker_output if not request.write_output else "",
         operation_results=worker_execution.operation_results,
         warnings=list(scope_plan.warnings),
+        input_size_bytes=input_size_bytes,
+        output_size_bytes=(_file_size(output_path) if request.write_output else None),
     )
     write_result_report(result, report_path)
     return result
@@ -156,17 +173,28 @@ def _run_worker_process(job: WorkerJob) -> WorkerExecution:
             "write_output": job.write_output,
             "result_path": str(result_path),
         }
+        if job.inspection_path is not None:
+            job_data["inspection_path"] = str(job.inspection_path)
         job_path.write_text(json.dumps(job_data, indent=2), encoding="utf-8")
         environment = _build_worker_environment(job.runtime_root)
-        command = [sys.executable, "-m", "usd_optimize_app.runtime_worker", "--job", str(job_path)]
+        command = [
+            sys.executable,
+            "-u",
+            "-m",
+            "usd_optimize_app.runtime_worker",
+            "--job",
+            str(job_path),
+        ]
         process = subprocess.Popen(
             command,
             env=environment,
             text=True,
+            errors="replace",
+            bufsize=1,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        stdout, stderr = _communicate_worker(process, job.cancel_event)
+        stdout, stderr = _communicate_worker(process, job.cancel_event, job.on_output)
         operation_results = _read_operation_results(result_path) if process.returncode == 0 else []
 
     log_text = ""
@@ -184,21 +212,70 @@ def _run_worker_process(job: WorkerJob) -> WorkerExecution:
     return WorkerExecution(log_text, operation_results)
 
 
-def _communicate_worker(
-    process: subprocess.Popen[str], cancel_event: Event | None
+def _stream_worker_output(
+    process: subprocess.Popen[str],
+    cancel_event: Event | None,
+    on_output: Callable[[str], None],
 ) -> tuple[str, str]:
-    """Drain worker output while periodically checking for cancellation.
+    """Drain worker pipes line-by-line while forwarding output and checking cancellation."""
+    stdout_chunks: list[str] = []
+    stderr_chunks: list[str] = []
+    emit_lock = Lock()
+    callback_failed = False
 
-    Args:
-        process: Running worker subprocess with captured text streams.
-        cancel_event: Optional cancellation signal shared with the GUI thread.
+    def drain_stream(stream: TextIO, chunks: list[str], prefix: str = "") -> None:
+        nonlocal callback_failed
+        try:
+            for line in stream:
+                chunks.append(line)
+                with emit_lock:
+                    if callback_failed:
+                        continue
+                    try:
+                        on_output(f"{prefix}{line}")
+                    except Exception:
+                        callback_failed = True
+                        logging.getLogger(__name__).exception("Worker output callback failed")
+        finally:
+            stream.close()
 
-    Returns:
-        Captured stdout and stderr text.
+    stdout_thread = Thread(target=drain_stream, args=(process.stdout, stdout_chunks), daemon=True)
+    stderr_thread = Thread(
+        target=drain_stream, args=(process.stderr, stderr_chunks, "[stderr] "), daemon=True
+    )
+    stdout_thread.start()
+    stderr_thread.start()
 
-    Raises:
-        OptimizeError: If cancellation is requested.
-    """
+    try:
+        while True:
+            try:
+                process.wait(timeout=_WORKER_POLL_INTERVAL_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel_event is None or not cancel_event.is_set():
+                    continue
+                process.terminate()
+                try:
+                    process.wait(timeout=_WORKER_TERMINATE_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                raise OptimizeError("Optimization cancelled.") from None
+    finally:
+        stdout_thread.join()
+        stderr_thread.join()
+
+    return "".join(stdout_chunks), "".join(stderr_chunks)
+
+
+def _communicate_worker(
+    process: subprocess.Popen[str],
+    cancel_event: Event | None,
+    on_output: Callable[[str], None] | None = None,
+) -> tuple[str, str]:
+    """Drain worker output while periodically checking for cancellation."""
+    if on_output is not None:
+        return _stream_worker_output(process, cancel_event, on_output)
     while True:
         try:
             return process.communicate(timeout=_WORKER_POLL_INTERVAL_SECONDS)

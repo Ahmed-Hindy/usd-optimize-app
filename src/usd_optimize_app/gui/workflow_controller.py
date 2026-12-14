@@ -18,7 +18,8 @@ from usd_optimize_app.backend import (
     resolve_default_output_path,
 )
 from usd_optimize_app.constants import SUPPORTED_USD_EXTENSIONS
-from usd_optimize_app.diagnostics import parse_stage_metrics, parse_stage_stats
+from usd_optimize_app.diagnostics import stage_diagnostics
+from usd_optimize_app.formatting import format_file_size
 from usd_optimize_app.gui.analysis_view import format_analysis_results
 from usd_optimize_app.gui.job_worker import OptimizeJobThread
 from usd_optimize_app.gui.log_view import append_log_text
@@ -70,12 +71,14 @@ class WorkflowController(QObject):
         self._inspection_controller.diagnostics_failed.connect(self._on_input_diagnostics_failed)
         self._active_job: OptimizeJobThread | None = None
         self._environment_usable = False
+        self._shutting_down = False
         self._input_dirty = False
         self._last_inspected_input = ""
         self._output_is_auto_generated = True
         self._setting_auto_output = False
         self._run_started_at: float | None = None
         self._job_outcome: tuple[str, str] | None = None
+        self._latest_result_summary = "No workflow run yet."
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._update_elapsed_status)
@@ -92,6 +95,9 @@ class WorkflowController(QObject):
             [(preset.display_name, preset.name) for preset in self._presets]
         )
         if restore_session:
+            saved_workflow = self._preferences.load_workflow()
+            if saved_workflow:
+                self._workflow_panel.select_workflow(saved_workflow)
             self._load_saved_paths()
         self.refresh_environment_status()
         self._refresh_presentation()
@@ -99,10 +105,14 @@ class WorkflowController(QObject):
     def refresh_environment_status(self) -> None:
         """Read runtime status and notify the window shell."""
         status = self._environment_status_provider()
+        was_usable = self._environment_usable
         self._environment_usable = status.is_usable
         if status.is_usable:
             details = f"{status.operation_count or 0} operations available"
             self.runtime_changed.emit(True, details)
+            inspection = self._inspection_controller.scene_result
+            if not was_usable and inspection is not None and not inspection.is_valid:
+                self._inspect_input()
         else:
             first_error = status.errors[0] if status.errors else "Unknown environment problem."
             self.runtime_changed.emit(False, first_error)
@@ -120,6 +130,8 @@ class WorkflowController(QObject):
 
     def commit_input(self, force: bool) -> None:
         """Commit the selected source, derive output, and start inspection."""
+        if self._shutting_down:
+            return
         input_text = self._workflow_panel.input_path
         if not force and not self._input_dirty and input_text == self._last_inspected_input:
             return
@@ -130,6 +142,8 @@ class WorkflowController(QObject):
 
     def handle_output_changed(self, output_text: str) -> None:
         """Persist manual output changes and restore automatic output when cleared."""
+        if self._shutting_down:
+            return
         if not self._setting_auto_output:
             self._output_is_auto_generated = not output_text.strip()
             if self._output_is_auto_generated:
@@ -140,6 +154,9 @@ class WorkflowController(QObject):
 
     def handle_workflow_changed(self) -> None:
         """Refresh presentation for a newly selected workflow."""
+        workflow_name = self._workflow_panel.workflow_name
+        if workflow_name:
+            self._preferences.save_workflow(workflow_name)
         self._refresh_presentation()
 
     def handle_scope_changed(self) -> None:
@@ -188,12 +205,15 @@ class WorkflowController(QObject):
 
     def shutdown(self, timeout_ms: int = THREAD_SHUTDOWN_TIMEOUT_MS) -> bool:
         """Cancel jobs and inspection work before Qt destroys its objects."""
+        self._shutting_down = True
         if self._active_job is not None and self._active_job.isRunning():
             self._active_job.cancel()
             if not self._active_job.wait(timeout_ms):
+                self._shutting_down = False
                 self._set_status("Waiting for workflow cancellation…", "warning")
                 return False
         if not self._inspection_controller.shutdown(timeout_ms):
+            self._shutting_down = False
             self._set_status("Waiting for stage inspection to finish…", "warning")
             return False
         return True
@@ -228,6 +248,7 @@ class WorkflowController(QObject):
         input_text = self._workflow_panel.input_path
         self._input_dirty = False
         self._last_inspected_input = input_text
+        self._latest_result_summary = "No workflow run yet."
         if not input_text:
             self._inspection_controller.reset()
             self._clear_scene_view("Choose an input USD to inspect its hierarchy.")
@@ -272,11 +293,13 @@ class WorkflowController(QObject):
         message = f"{input_name} · {' · '.join(details)}"
         self._results_panel.scene_summary_label.setText(message)
         self._results_panel.scene_summary_label.setToolTip(inspection.message)
+        self._results_panel.scene_filter_edit.clear()
         populate_scene_tree(self._results_panel.scene_tree, inspection.scene_graph)
 
     def _clear_scene_view(self, message: str) -> None:
         self._results_panel.scene_summary_label.setText(message)
         self._results_panel.scene_summary_label.setToolTip(message)
+        self._results_panel.scene_filter_edit.clear()
         self._results_panel.scene_tree.clear()
 
     def _clear_diagnostics_view(self, message: str) -> None:
@@ -284,9 +307,10 @@ class WorkflowController(QObject):
         self._results_panel.diagnostics_summary_label.setToolTip(message)
         self._results_panel.diagnostic_table.setRowCount(0)
 
-    def _render_stage_diagnostics(self, result: OptimizeResult) -> None:
-        stats = parse_stage_stats(result.worker_output)
-        metrics = parse_stage_metrics(result.worker_output)
+    def _render_stage_diagnostics(self, result: OptimizeResult) -> bool:
+        stats, metrics = stage_diagnostics(result)
+        if not stats and metrics.faces is None and metrics.vertices is None:
+            return False
         populate_diagnostics_table(self._results_panel.diagnostic_table, stats)
         total = next((stat for stat in stats if stat.prim_type == "Total"), None)
         details = [f"{total.numeric_count:,} prims"] if total is not None else []
@@ -297,6 +321,7 @@ class WorkflowController(QObject):
         summary = " · ".join(details) if details else "Stage diagnostics completed."
         self._results_panel.diagnostics_summary_label.setText(summary)
         self._results_panel.diagnostics_summary_label.setToolTip(summary)
+        return True
 
     def _refresh_presentation(self) -> None:
         preset = self._current_preset()
@@ -321,7 +346,10 @@ class WorkflowController(QObject):
         self._refresh_overview(preset, paths)
         if not running:
             if reason is None:
-                self._set_status("Ready to run", "success")
+                if self._inspection_controller.diagnostics_error:
+                    self._set_status("Ready to run (stage diagnostics unavailable)", "warning")
+                else:
+                    self._set_status("Ready to run", "success")
             else:
                 kind = (
                     "error"
@@ -339,6 +367,7 @@ class WorkflowController(QObject):
             message = f"Scope: {paths[0]} and all descendants"
         else:
             message = f"Scope: {len(paths)} selected prim roots and all descendants"
+        skipped_labels: list[str] = []
         if paths and preset is not None:
             skipped_labels = [
                 get_operation_presentation(operation_name).label
@@ -349,6 +378,12 @@ class WorkflowController(QObject):
                 message += f" · Skipped to preserve scope: {', '.join(skipped_labels)}"
         self._results_panel.scene_scope_label.setText(message)
         self._results_panel.scene_scope_label.setToolTip(message)
+        if not paths:
+            self._results_panel.scene_scope_label.setStyleSheet("color: #9e9a91;")
+        elif skipped_labels:
+            self._results_panel.scene_scope_label.setStyleSheet("color: #d0a05c;")
+        else:
+            self._results_panel.scene_scope_label.setStyleSheet("color: #e5e1d8;")
         scope_controls_enabled = self._active_job is None
         self._results_panel.scene_tree.setEnabled(scope_controls_enabled)
         self._results_panel.clear_scope_button.setEnabled(bool(paths) and scope_controls_enabled)
@@ -385,20 +420,21 @@ class WorkflowController(QObject):
                 stage=stage,
                 scope=scope,
                 workflow=workflow,
+                latest_result=self._latest_result_summary,
             )
         )
 
     def _input_presentation(self, reason: str | None) -> tuple[str, str]:
         inspection = self._inspection_controller.scene_result
         if self._input_dirty:
-            return "Press Enter or leave the field to inspect.", "neutral"
+            return "Press Enter or leave the field to inspect.", "info"
         if inspection is not None:
             return inspection.message, "success" if inspection.is_valid else "error"
         if not self._workflow_panel.input_path:
-            return "Choose a USD file to inspect the stage.", "neutral"
+            return "", "neutral"
         if reason and "Inspecting" in reason:
-            return "Inspecting stage…", "neutral"
-        return "Choose a USD file to inspect the stage.", "neutral"
+            return "Inspecting stage…", "info"
+        return "", "neutral"
 
     def _run_blocking_reason(self) -> str | None:
         if self._active_job is not None:
@@ -454,13 +490,16 @@ class WorkflowController(QObject):
 
     def _start_job(self, settings: OptimizeJobSettings) -> None:
         self._results_panel.clear_log()
+        self._latest_result_summary = "Running…"
         self._active_job = OptimizeJobThread(settings)
         self._run_started_at = monotonic()
         self._job_outcome = None
         self._active_job.output_received.connect(
             lambda text: append_log_text(self._results_panel.log_edit, text)
         )
-        self._active_job.succeeded.connect(self._on_job_succeeded)
+        self._active_job.succeeded.connect(
+            lambda result: self._on_job_succeeded(result, write_output=settings.write_output)
+        )
         self._active_job.failed.connect(self._on_job_failed)
         self._active_job.finished.connect(self._on_thread_finished)
         self._active_job.finished.connect(self._active_job.deleteLater)
@@ -470,30 +509,29 @@ class WorkflowController(QObject):
         self._set_status("Workflow running…", "info")
         self._active_job.start()
 
-    def _on_job_succeeded(self, result: OptimizeResult) -> None:
+    def _on_job_succeeded(self, result: OptimizeResult, *, write_output: bool = True) -> None:
         append_log_text(self._results_panel.log_edit, "\nFinished successfully.\n")
-        if result.worker_output:
+        if not write_output:
             self._show_diagnostics(result)
             return
+        self._latest_result_summary = self._format_write_result_summary(result)
         self._job_outcome = ("Optimized copy completed", "success")
-        self._show_completion(result)
         self._results_panel.show_overview(expand=True)
         self._refresh_presentation()
+        self._show_completion(result)
 
     def _show_diagnostics(self, result: OptimizeResult) -> None:
-        stats = parse_stage_stats(result.worker_output)
-        if stats:
-            self._render_stage_diagnostics(result)
-        if result.operation_results:
-            self._results_panel.analysis_edit.setPlainText(
-                format_analysis_results(result.operation_results)
-            )
+        stats = self._render_stage_diagnostics(result)
+        analyses = [row for row in result.operation_results if row.get("operation") != "printStats"]
+        if analyses:
+            self._results_panel.analysis_edit.setPlainText(format_analysis_results(analyses))
             self._results_panel.set_analysis_visible(True)
             completion_message = "Analysis complete"
         elif stats:
             completion_message = "Diagnostics complete"
         else:
             completion_message = "Workflow complete"
+        self._latest_result_summary = f"{completion_message} in {result.duration_seconds:.1f}s"
         self._job_outcome = (completion_message, "success")
         self._refresh_presentation()
         self._results_panel.show_overview(expand=True)
@@ -501,14 +539,33 @@ class WorkflowController(QObject):
     def _on_job_failed(self, message: str) -> None:
         if message == "Optimization cancelled.":
             append_log_text(self._results_panel.log_edit, "\nCancelled.\n")
+            self._latest_result_summary = "Cancelled."
             self._job_outcome = ("Workflow cancelled", "warning")
         else:
             append_log_text(self._results_panel.log_edit, f"\nFailed: {message}\n")
+            first_line = message.partition("\n")[0] or "Unknown error"
+            self._latest_result_summary = f"Failed: {first_line}"
             self._job_outcome = ("Workflow failed", "error")
             self._show_error(message)
         self._refresh_presentation()
         self._set_status(*self._job_outcome)
         self._results_panel.show_overview(expand=True)
+
+    @staticmethod
+    def _format_write_result_summary(result: OptimizeResult) -> str:
+        parts = [f"Saved {result.output_path.name} in {result.duration_seconds:.1f}s"]
+        if result.input_size_bytes is not None and result.output_size_bytes is not None:
+            before = format_file_size(result.input_size_bytes)
+            after = format_file_size(result.output_size_bytes)
+            delta = ""
+            if result.input_size_bytes > 0:
+                pct = (result.output_size_bytes - result.input_size_bytes) / result.input_size_bytes
+                delta = f" ({pct * 100:+.1f}%)"
+            parts.append(f"{before} → {after}{delta}")
+        if result.warnings:
+            warning_label = "warning" if len(result.warnings) == 1 else "warnings"
+            parts.append(f"{len(result.warnings)} {warning_label}")
+        return " · ".join(parts)
 
     def _on_thread_finished(self) -> None:
         self._elapsed_timer.stop()

@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from usd_optimize_app.backend import InputInspection
-from usd_optimize_app.gui.job_worker import InputDiagnosticsThread, InputInspectionThread
+from usd_optimize_app.gui.job_worker import InputDiagnosticsThread
 from usd_optimize_app.models import OptimizeResult
 
 
@@ -24,7 +24,6 @@ class StageInspectionController(QObject):
         self._scene_result: InputInspection | None = None
         self._diagnostics_pending = False
         self._diagnostics_error: str | None = None
-        self._inspection_threads: list[InputInspectionThread] = []
         self._diagnostics_threads: list[InputDiagnosticsThread] = []
 
     @property
@@ -53,8 +52,6 @@ class StageInspectionController(QObject):
             return self._scene_result.message
         if self._diagnostics_pending:
             return "Inspecting stage diagnostics."
-        if self._diagnostics_error:
-            return f"Stage diagnostics failed: {self._diagnostics_error}"
         return None
 
     def inspect(self, input_path: Path) -> None:
@@ -63,15 +60,8 @@ class StageInspectionController(QObject):
         request_id = self._request_id
         self._diagnostics_pending = True
 
-        inspection_thread = InputInspectionThread(input_path, request_id)
-        inspection_thread.inspected.connect(self._on_scene_completed)
-        inspection_thread.finished.connect(
-            lambda: self._remove_inspection_thread(inspection_thread)
-        )
-        inspection_thread.finished.connect(inspection_thread.deleteLater)
-        self._inspection_threads.append(inspection_thread)
-
         diagnostics_thread = InputDiagnosticsThread(input_path, request_id)
+        diagnostics_thread.inspected.connect(self._on_scene_completed)
         diagnostics_thread.completed.connect(self._on_diagnostics_completed)
         diagnostics_thread.failed.connect(self._on_diagnostics_failed)
         diagnostics_thread.finished.connect(
@@ -80,7 +70,6 @@ class StageInspectionController(QObject):
         diagnostics_thread.finished.connect(diagnostics_thread.deleteLater)
         self._diagnostics_threads.append(diagnostics_thread)
 
-        inspection_thread.start()
         diagnostics_thread.start()
 
     def reset(self) -> None:
@@ -100,9 +89,6 @@ class StageInspectionController(QObject):
                 thread.cancel()
                 if not thread.wait(timeout_ms):
                     return False
-        for thread in tuple(self._inspection_threads):
-            if thread.isRunning() and not thread.wait(timeout_ms):
-                return False
         return True
 
     def _on_scene_completed(self, request_id: int, result: InputInspection) -> None:
@@ -123,11 +109,9 @@ class StageInspectionController(QObject):
             return
         self._diagnostics_pending = False
         self._diagnostics_error = message
+        if self._scene_result is None:
+            self._on_scene_completed(request_id, InputInspection(False, message))
         self.diagnostics_failed.emit(message)
-
-    def _remove_inspection_thread(self, thread: InputInspectionThread) -> None:
-        if thread in self._inspection_threads:
-            self._inspection_threads.remove(thread)
 
     def _remove_diagnostics_thread(self, thread: InputDiagnosticsThread) -> None:
         if thread in self._diagnostics_threads:

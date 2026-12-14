@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QHeaderView, QTreeWidget, QTreeWidgetItem
 
 from usd_optimize_app.backend import SceneGraphNode
@@ -17,8 +18,15 @@ def configure_scene_tree(tree: QTreeWidget) -> None:
     tree.setUniformRowHeights(True)
     tree.setRootIsDecorated(True)
     tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
-    tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+    header = tree.header()
+    header.setStretchLastSection(False)
+    header.setMinimumSectionSize(96)
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+    header_item = tree.headerItem()
+    if header_item is not None:
+        header_item.setTextAlignment(0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header_item.setTextAlignment(1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
 
 def populate_scene_tree(tree: QTreeWidget, roots: tuple[SceneGraphNode, ...]) -> None:
@@ -30,18 +38,55 @@ def populate_scene_tree(tree: QTreeWidget, roots: tuple[SceneGraphNode, ...]) ->
 
 
 def selected_prim_paths(tree: QTreeWidget) -> tuple[str, ...]:
-    """Return USD paths stored on the currently selected hierarchy items."""
+    """Return all selected USD paths, including rows hidden by the filter."""
     paths = []
-    for item in tree.selectedItems():
-        path = item.data(0, Qt.ItemDataRole.UserRole)
+    # QTreeWidget.selectedItems() omits hidden rows and can widen the job scope.
+    for index in tree.selectionModel().selectedRows(0):
+        path = index.data(Qt.ItemDataRole.UserRole)
         if isinstance(path, str) and path:
             paths.append(path)
     return normalize_prim_paths(paths)
 
 
+def filter_scene_tree(tree: QTreeWidget, query: str) -> None:
+    """Show prims matching a case-insensitive name or path query and their ancestors."""
+    needle = query.strip().lower()
+    for index in range(tree.topLevelItemCount()):
+        _filter_item(tree.topLevelItem(index), needle)
+
+
+def _filter_item(item: QTreeWidgetItem, needle: str) -> bool:
+    child_matches = False
+    for index in range(item.childCount()):
+        if _filter_item(item.child(index), needle):
+            child_matches = True
+
+    if not needle:
+        item.setHidden(False)
+        return True
+
+    prim_name = item.text(0).lower()
+    prim_path = str(item.data(0, Qt.ItemDataRole.UserRole) or "").lower()
+    self_matches = needle in prim_name or needle in prim_path
+    visible = self_matches or child_matches
+    item.setHidden(not visible)
+    if child_matches:
+        item.setExpanded(True)
+    return visible
+
+
 def _build_item(node: SceneGraphNode) -> QTreeWidgetItem:
     item = QTreeWidgetItem((node.name or node.path, node.type_name))
     item.setData(0, Qt.ItemDataRole.UserRole, node.path)
+    item.setForeground(1, QColor("#9e9a91"))
+
+    if not node.is_active or not node.is_loaded:
+        muted_color = QColor("#959a9f")
+        italic_font = QFont(item.font(0))
+        italic_font.setItalic(True)
+        for col in (0, 1):
+            item.setForeground(col, muted_color)
+            item.setFont(col, italic_font)
 
     markers = []
     if node.has_payload:

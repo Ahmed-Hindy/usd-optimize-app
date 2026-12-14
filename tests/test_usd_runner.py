@@ -9,7 +9,7 @@ from usd_optimize_app import usd_runner
 from usd_optimize_app.errors import OptimizeError
 from usd_optimize_app.models import EnvironmentStatus, OptimizeRequest
 from usd_optimize_app.presets import load_preset
-from usd_optimize_app.reports import _to_json_data
+from usd_optimize_app.reports import result_to_json_data
 from usd_optimize_app.usd_runner import WorkerExecution, WorkerJob, run_optimization
 
 
@@ -111,7 +111,7 @@ def test_normal_result_does_not_keep_worker_output_in_report(monkeypatch, tmp_pa
     )
 
     assert result.worker_output == ""
-    assert "worker_output" not in _to_json_data(result)
+    assert "worker_output" not in result_to_json_data(result)
 
 
 def test_selected_prims_scope_worker_operations_and_report(monkeypatch, tmp_path: Path) -> None:
@@ -226,3 +226,139 @@ def test_worker_cancellation_escalates_to_kill() -> None:
         usd_runner._WORKER_TERMINATE_TIMEOUT_SECONDS,
         None,
     ]
+
+
+def test_run_optimization_populates_input_and_output_sizes(monkeypatch, tmp_path: Path) -> None:
+    input_path = tmp_path / "input.usda"
+    output_path = tmp_path / "output.usda"
+    input_path.write_text("0123456789", encoding="utf-8")
+    status = EnvironmentStatus(
+        runtime_root=tmp_path,
+        required_python=None,
+        current_python="3.12",
+        has_python_dir=True,
+        has_usdpy_dir=True,
+        has_lib_dir=True,
+        has_extra_libs_dir=True,
+        pxr_import_ok=True,
+        usd_optimize_import_ok=True,
+    )
+    monkeypatch.setattr("usd_optimize_app.usd_runner.check_environment", lambda: status)
+    monkeypatch.setattr("usd_optimize_app.usd_runner.configure_environment", lambda _root: tmp_path)
+
+    def fake_worker(job: WorkerJob) -> WorkerExecution:
+        if job.write_output:
+            job.output_path.write_text("1234", encoding="utf-8")
+        return WorkerExecution("ok", [])
+
+    monkeypatch.setattr("usd_optimize_app.usd_runner._run_worker_process", fake_worker)
+
+    write_result = run_optimization(
+        OptimizeRequest(
+            input_path=input_path,
+            output_path=output_path,
+            preset=load_preset("safe_publish"),
+            write_output=True,
+        )
+    )
+    assert write_result.input_size_bytes == 10
+    assert write_result.output_size_bytes == 4
+
+    readonly_result = run_optimization(
+        OptimizeRequest(
+            input_path=input_path,
+            output_path=output_path,
+            preset=load_preset("diagnostics"),
+            write_output=False,
+        )
+    )
+    assert readonly_result.input_size_bytes == 10
+    assert readonly_result.output_size_bytes is None
+
+    inplace_result = run_optimization(
+        OptimizeRequest(
+            input_path=input_path,
+            output_path=input_path,
+            preset=load_preset("safe_publish"),
+            force=True,
+            write_output=True,
+        )
+    )
+    assert inplace_result.input_size_bytes == 10
+    assert inplace_result.output_size_bytes == 4
+
+
+def test_stream_worker_output_forwards_stdout_and_stderr_incrementally() -> None:
+    import io
+
+    class StreamingProcess:
+        def __init__(self) -> None:
+            self.stdout = io.StringIO("step 1\nstep 2\n")
+            self.stderr = io.StringIO("warn line\n")
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            del timeout
+            return 0
+
+    streamed: list[str] = []
+    stdout, stderr = usd_runner._stream_worker_output(StreamingProcess(), None, streamed.append)
+
+    assert stdout == "step 1\nstep 2\n"
+    assert stderr == "warn line\n"
+    assert "step 1\n" in streamed
+    assert "step 2\n" in streamed
+    assert "[stderr] warn line\n" in streamed
+
+
+def test_stream_worker_output_cancels_process_when_signalled() -> None:
+    import io
+
+    class SlowProcess:
+        def __init__(self) -> None:
+            self.stdout = io.StringIO("")
+            self.stderr = io.StringIO("")
+            self.terminated = False
+            self.killed = False
+            self.wait_calls = 0
+
+        def wait(self, timeout=None):
+            self.wait_calls += 1
+            if self.wait_calls == 1:
+                raise subprocess.TimeoutExpired("worker", timeout)
+            if self.wait_calls == 2:
+                raise subprocess.TimeoutExpired("worker", timeout)
+            return -9
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def kill(self) -> None:
+            self.killed = True
+
+    process = SlowProcess()
+    cancel_event = Event()
+    cancel_event.set()
+
+    with pytest.raises(OptimizeError, match="Optimization cancelled"):
+        usd_runner._stream_worker_output(process, cancel_event, lambda _line: None)
+
+    assert process.terminated is True
+    assert process.killed is True
+
+
+def test_stream_drains_after_slow_or_failed_callback() -> None:
+    import io
+    import time
+    from unittest.mock import Mock
+
+    process = Mock(stdout=io.StringIO("first\nlast\n"), stderr=io.StringIO(""))
+    received = []
+
+    def slow_callback(line: str) -> None:
+        time.sleep(1.1)
+        received.append(line)
+        raise RuntimeError("closed viewer")
+
+    assert usd_runner._stream_worker_output(process, None, slow_callback) == ("first\nlast\n", "")
+    assert received == ["first\n"]

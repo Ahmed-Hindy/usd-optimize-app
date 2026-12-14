@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
+from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
 from usd_optimize_app.backend import (
-    InputInspection,
     OptimizeJobSettings,
     build_optimize_request,
-    inspect_input_path,
+    read_inspection,
     run_optimize_job,
 )
 from usd_optimize_app.models import OptimizeResult
@@ -22,7 +22,6 @@ from usd_optimize_app.usd_runner import run_optimization
 
 MAX_LOG_TAIL_LINES = 80
 _LOG_TAIL_BLOCK_BYTES = 8 * 1024
-_INSPECTION_LOCK = Lock()
 
 
 class OptimizeJobThread(QThread):
@@ -35,14 +34,22 @@ class OptimizeJobThread(QThread):
     def __init__(self, settings: OptimizeJobSettings) -> None:
         super().__init__()
         self._cancel_event = Event()
-        self._settings = replace(settings, cancel_event=self._cancel_event)
+        self._streamed_output = False
+        self._settings = replace(
+            settings, cancel_event=self._cancel_event, on_output=self._on_worker_output
+        )
 
     def cancel(self) -> None:
         """Request cancellation of the worker subprocess at its next poll."""
         self._cancel_event.set()
 
+    def _on_worker_output(self, text: str) -> None:
+        self._streamed_output = True
+        self.output_received.emit(text)
+
     def run(self) -> None:
         """Run the optimization job and emit the result."""
+        self._streamed_output = False
         try:
             self.output_received.emit("Starting optimization...\n")
             request = build_optimize_request(self._settings)
@@ -62,7 +69,7 @@ class OptimizeJobThread(QThread):
         self.succeeded.emit(result)
 
     def _emit_result_summary(self, result: OptimizeResult) -> None:
-        if result.worker_output:
+        if not self._settings.write_output:
             self.output_received.emit(
                 "Diagnostics completed in the side panel. No USD output was written.\n"
             )
@@ -72,8 +79,9 @@ class OptimizeJobThread(QThread):
             self.output_received.emit(f"Report: {result.report_path}\n")
         if result.log_path:
             self.output_received.emit(f"Log: {result.log_path}\n")
-            self._emit_log_tail(result.log_path)
-        elif result.worker_output:
+            if not self._streamed_output:
+                self._emit_log_tail(result.log_path)
+        elif result.worker_output and not self._streamed_output:
             self.output_received.emit("\nWorker results:\n")
             self.output_received.emit(result.worker_output + "\n")
         if result.operation_results:
@@ -93,6 +101,7 @@ class OptimizeJobThread(QThread):
 class InputDiagnosticsThread(QThread):
     """Run the read-only diagnostics preset for one inspected input."""
 
+    inspected = Signal(int, object)
     completed = Signal(int, object)
     failed = Signal(int, str)
 
@@ -110,38 +119,31 @@ class InputDiagnosticsThread(QThread):
         """Run diagnostics without leaving report files beside the source USD."""
         try:
             with TemporaryDirectory(prefix="usdopt_gui_diagnostics_") as temp_dir:
-                result = run_optimize_job(
-                    OptimizeJobSettings(
-                        input_path=self._input_path,
-                        output_path=Path(temp_dir) / "diagnostics.usda",
-                        preset_name="diagnostics",
-                        force=True,
-                        write_output=False,
-                        cancel_event=self._cancel_event,
-                    )
+                inspection_path = Path(temp_dir) / "inspection.json"
+                settings = OptimizeJobSettings(
+                    input_path=self._input_path,
+                    output_path=Path(temp_dir) / "diagnostics.usda",
+                    preset_name="diagnostics",
+                    force=True,
+                    write_output=False,
+                    cancel_event=self._cancel_event,
+                    inspection_path=inspection_path,
                 )
+                try:
+                    result = run_optimize_job(settings)
+                except Exception:
+                    # The worker saves the hierarchy before printStats. Keep the original
+                    # job error if inspection never finished or left a partial file.
+                    with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+                        inspection = read_inspection(inspection_path)
+                        self.inspected.emit(self._request_id, inspection)
+                    raise
+                inspection = read_inspection(inspection_path)
         except Exception as error:
             self.failed.emit(self._request_id, str(error))
             return
-        self.completed.emit(self._request_id, result)
-
-
-class InputInspectionThread(QThread):
-    """Inspect one input USD path without blocking the Qt event loop."""
-
-    inspected = Signal(int, object)
-
-    def __init__(self, input_path: Path, request_id: int) -> None:
-        super().__init__()
-        self._input_path = input_path
-        self._request_id = request_id
-
-    def run(self) -> None:
-        """Inspect the stage and retain the requested path for stale-result checks."""
-        # USD's Python bindings are not safe to import concurrently in this process.
-        with _INSPECTION_LOCK:
-            inspection: InputInspection = inspect_input_path(self._input_path)
         self.inspected.emit(self._request_id, inspection)
+        self.completed.emit(self._request_id, result)
 
 
 def _read_log_tail(log_path: Path, max_lines: int = MAX_LOG_TAIL_LINES) -> str:

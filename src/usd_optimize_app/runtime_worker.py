@@ -6,7 +6,8 @@ import argparse
 import json
 import os
 import sys
-from pathlib import Path
+from dataclasses import asdict
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from usd_optimize_app.usd_env import configure_environment
@@ -60,6 +61,12 @@ def _run_job(job_path: Path) -> None:
     stage = Usd.Stage.Open(str(input_path))
     if stage is None:
         raise RuntimeError(f"Could not open USD stage: {input_path}")
+
+    if inspection_path := job_data.get("inspection_path"):
+        from usd_optimize_app.backend import inspect_open_stage
+
+        inspection = inspect_open_stage(stage)
+        Path(inspection_path).write_text(json.dumps(asdict(inspection)), encoding="utf-8")
 
     context = ExecutionContext()
     context.set_stage(stage)
@@ -116,7 +123,7 @@ def _preserve_asset_identifier(asset_path: str) -> bool:
         return True
     if "://" in asset_path or "[" in asset_path or "]" in asset_path:
         return True
-    return Path(asset_path).is_absolute()
+    return PurePosixPath(asset_path).is_absolute() or PureWindowsPath(asset_path).is_absolute()
 
 
 def _path_relative_to_output(
