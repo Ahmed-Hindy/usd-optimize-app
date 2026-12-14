@@ -49,6 +49,37 @@ In PowerShell, use `.\usdopt.cmd` from the extracted portable folder (or `uv run
 .\usdopt.cmd list-ops
 ```
 
+### Compare the input and output
+
+Use `usdopt optimize --audit` to run [USD Scene Audit](https://github.com/Ahmed-Hindy/usd-scene-audit)
+before and after a single-file optimization. This CLI option requires a separate
+`usd-audit` installation supporting schema 2 and baselines. The portable app
+does not bundle it. Keep its Python environment separate so the two OpenUSD
+builds load in different processes.
+
+For example, from a checkout of the app with a sibling Scene Audit checkout,
+run these PowerShell commands. The first command prepares the audit environment.
+
+```powershell
+uv --system-certs sync --project ../usd-scene-audit --locked --no-dev
+$env:USD_AUDIT_EXECUTABLE = (Resolve-Path "../usd-scene-audit/.venv/Scripts/usd-audit.exe").Path
+uv --system-certs run usdopt optimize --input "C:\assets\chair.usda" --output "C:\publish\chair.usda" --audit
+```
+
+The app also looks for `usd-audit` on PATH. It uses the input's discovered
+audit policy and suppressions for both stages. When there is no input policy,
+the output directory's settings are ignored. The audit writes two extra files.
+
+- `<output>.audit-before.json` contains the input baseline.
+- `<output>.audit.json` contains new findings and counts of new, fixed and
+  unchanged identities. A change in count alone keeps the same identity.
+
+The command returns 0 when no new error identities appear. New errors or a
+failed command return 1. Check the console and audit report to distinguish
+these cases. The optimized copy remains available for inspection after a
+failed comparison. Use a distinct output path. The option rejects dry runs,
+diagnostic presets and in-place changes. Existing reports require `--force`.
+
 ### Reports and logs
 
 - **Write jobs** (`safe_publish`, `geometry_optimization`) write the optimized USD file, `<output>.report.json`, and `<output>.log`.

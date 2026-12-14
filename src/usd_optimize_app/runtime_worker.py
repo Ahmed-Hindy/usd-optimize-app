@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,12 @@ def _run_job(job_path: Path) -> None:
     stage = Usd.Stage.Open(str(input_path))
     if stage is None:
         raise RuntimeError(f"Could not open USD stage: {input_path}")
+
+    if inspection_path := job_data.get("inspection_path"):
+        from usd_optimize_app.backend import inspect_open_stage
+
+        inspection = inspect_open_stage(stage)
+        Path(inspection_path).write_text(json.dumps(asdict(inspection)), encoding="utf-8")
 
     context = ExecutionContext()
     context.set_stage(stage)

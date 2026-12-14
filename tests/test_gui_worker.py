@@ -16,6 +16,10 @@ def test_input_diagnostics_thread_runs_read_only_preset(monkeypatch, tmp_path: P
 
     def fake_run(settings):
         captured_settings.append(settings)
+        settings.inspection_path.write_text(
+            '{"is_valid":true,"message":"OK","scene_graph":[{"name":"X","path":"/X","type_name":"Xform","children":[]}]}',
+            encoding="utf-8",
+        )
         return OptimizeResult(
             input_path=input_path,
             output_path=settings.output_path,
@@ -29,10 +33,13 @@ def test_input_diagnostics_thread_runs_read_only_preset(monkeypatch, tmp_path: P
     monkeypatch.setattr(job_worker, "run_optimize_job", fake_run)
     completed = []
     thread = InputDiagnosticsThread(input_path, request_id=7)
+    inspected = []
+    thread.inspected.connect(lambda request_id, value: inspected.append(value))
     thread.completed.connect(lambda request_id, result: completed.append((request_id, result)))
 
     thread.run()
 
+    assert inspected[0].scene_graph[0].path == "/X"
     assert len(captured_settings) == 1
     settings = captured_settings[0]
     assert settings.preset_name == "diagnostics"

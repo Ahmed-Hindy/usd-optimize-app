@@ -68,3 +68,57 @@ def test_collect_operation_results_rejects_missing_native_results() -> None:
             [(True, None, None)],
             [{"operation": "first"}, {"operation": "second"}],
         )
+
+
+def test_inspection_reuses_the_stage_given_to_nvidia(tmp_path, monkeypatch):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    from usd_optimize_app import backend
+
+    opened = []
+    stages = []
+
+    def open_stage(path):
+        opened.append(path)
+        return object()
+
+    core = SimpleNamespace(executeConfig=lambda context, config: [(True, None, {})])
+    bindings = SimpleNamespace(
+        ExecutionContext=lambda: SimpleNamespace(set_stage=stages.append),
+        UsdOptimizeCore=SimpleNamespace(getInstance=lambda: core),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "pxr",
+        SimpleNamespace(Usd=SimpleNamespace(Stage=SimpleNamespace(Open=open_stage))),
+    )
+    monkeypatch.setitem(sys.modules, "usd_optimize.core", bindings)
+    monkeypatch.setattr(runtime_worker, "configure_environment", lambda root: None)
+
+    def inspect(stage):
+        stages.append(stage)
+        return backend.InputInspection(True, "loaded")
+
+    monkeypatch.setattr(backend, "inspect_open_stage", inspect)
+    job = tmp_path / "job.json"
+    inspection = tmp_path / "inspection.json"
+    job.write_text(
+        json.dumps(
+            {
+                "input_path": "x.usda",
+                "runtime_root": "runtime",
+                "output_path": "unused.usda",
+                "write_output": False,
+                "inspection_path": str(inspection),
+                "operations": [{"operation": "printStats"}],
+                "result_path": str(tmp_path / "result.json"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime_worker._run_job(job)
+    assert opened == ["x.usda"]
+    assert len(stages) == 2 and stages[0] is stages[1]
+    assert backend.read_inspection(inspection).is_valid

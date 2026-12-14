@@ -20,13 +20,16 @@ class _FakeSignal:
             callback(*args)
 
 
-class _FakeInspectionThread:
+class _FakeDiagnosticsThread:
     instances = []
 
     def __init__(self, input_path: Path, request_id: int) -> None:
         self.input_path = input_path
         self.request_id = request_id
         self.inspected = _FakeSignal()
+        self.completed = _FakeSignal()
+        self.failed = _FakeSignal()
+        self.cancelled = False
         self.finished = _FakeSignal()
         self.started = False
         self.running = False
@@ -48,24 +51,12 @@ class _FakeInspectionThread:
     def deleteLater(self) -> None:  # noqa: N802
         pass
 
-
-class _FakeDiagnosticsThread(_FakeInspectionThread):
-    instances = []
-
-    def __init__(self, input_path: Path, request_id: int) -> None:
-        super().__init__(input_path, request_id)
-        self.completed = _FakeSignal()
-        self.failed = _FakeSignal()
-        self.cancelled = False
-
     def cancel(self) -> None:
         self.cancelled = True
 
 
 def _install_fake_threads(monkeypatch) -> None:
-    _FakeInspectionThread.instances.clear()
     _FakeDiagnosticsThread.instances.clear()
-    monkeypatch.setattr(stage_inspection, "InputInspectionThread", _FakeInspectionThread)
     monkeypatch.setattr(stage_inspection, "InputDiagnosticsThread", _FakeDiagnosticsThread)
 
 
@@ -81,18 +72,18 @@ def _diagnostics_result(input_path: Path) -> OptimizeResult:
     )
 
 
-def test_controller_starts_scene_and_diagnostics_together(monkeypatch, tmp_path: Path) -> None:
+def test_controller_starts_one_worker_for_scene_and_diagnostics(
+    monkeypatch, tmp_path: Path
+) -> None:
     _install_fake_threads(monkeypatch)
     controller = StageInspectionController()
     input_path = tmp_path / "asset.usda"
 
     controller.inspect(input_path)
 
-    inspection_thread = _FakeInspectionThread.instances[0]
+    assert len(_FakeDiagnosticsThread.instances) == 1
     diagnostics_thread = _FakeDiagnosticsThread.instances[0]
-    assert inspection_thread.started is True
     assert diagnostics_thread.started is True
-    assert inspection_thread.request_id == diagnostics_thread.request_id
     assert controller.diagnostics_pending is True
 
 
@@ -103,16 +94,15 @@ def test_controller_ignores_results_from_replaced_input(monkeypatch, tmp_path: P
     controller.scene_completed.connect(completed_scenes.append)
 
     controller.inspect(tmp_path / "first.usda")
-    stale_thread = _FakeInspectionThread.instances[-1]
-    stale_diagnostics = _FakeDiagnosticsThread.instances[-1]
+    stale_thread = _FakeDiagnosticsThread.instances[-1]
     controller.inspect(tmp_path / "second.usda")
-    current_thread = _FakeInspectionThread.instances[-1]
+    current_thread = _FakeDiagnosticsThread.instances[-1]
 
     stale_thread.inspected.emit(stale_thread.request_id, InputInspection(True, "stale"))
     current_result = InputInspection(True, "current")
     current_thread.inspected.emit(current_thread.request_id, current_result)
 
-    assert stale_diagnostics.cancelled is True
+    assert stale_thread.cancelled is True
     assert completed_scenes == [current_result]
     assert controller.scene_result is current_result
 
@@ -122,7 +112,7 @@ def test_controller_blocks_workflows_until_diagnostics_finish(monkeypatch, tmp_p
     controller = StageInspectionController()
     input_path = tmp_path / "asset.usda"
     controller.inspect(input_path)
-    inspection_thread = _FakeInspectionThread.instances[-1]
+    inspection_thread = _FakeDiagnosticsThread.instances[-1]
     inspection_thread.inspected.emit(
         inspection_thread.request_id, InputInspection(True, "Scene loaded · 1 prim", 1)
     )
@@ -158,11 +148,19 @@ def test_controller_shutdown_cancels_and_joins_threads(monkeypatch, tmp_path: Pa
     _install_fake_threads(monkeypatch)
     controller = StageInspectionController()
     controller.inspect(tmp_path / "asset.usda")
-    inspection_thread = _FakeInspectionThread.instances[-1]
     diagnostics_thread = _FakeDiagnosticsThread.instances[-1]
 
     assert controller.shutdown(5_000) is True
 
     assert diagnostics_thread.cancelled is True
     assert diagnostics_thread.wait_timeout == 5_000
-    assert inspection_thread.wait_timeout == 5_000
+
+
+def test_worker_failure_clears_pending_inspection(monkeypatch, tmp_path):
+    _install_fake_threads(monkeypatch)
+    controller = StageInspectionController()
+    controller.inspect(tmp_path / "bad.usda")
+    thread = _FakeDiagnosticsThread.instances[-1]
+    thread.failed.emit(thread.request_id, "failed to open")
+    assert controller.has_error and not controller.diagnostics_pending
+    assert controller.blocking_reason() == "failed to open"

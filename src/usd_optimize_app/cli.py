@@ -96,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate request without writing USD.",
     )
+    optimize_parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="Compare the optimized copy with the input using an isolated usd-audit executable.",
+    )
     optimize_parser.set_defaults(func=_run_optimize)
 
     batch_parser = subparsers.add_parser(
@@ -265,16 +270,21 @@ def _run_show_preset(args: argparse.Namespace) -> int:
 
 def _run_optimize(args: argparse.Namespace) -> int:
     preset = load_preset(args.preset)
-    result = run_optimize_job(
-        OptimizeJobSettings(
-            input_path=args.input,
-            output_path=args.output,
-            preset_name=args.preset,
-            force=args.force,
-            dry_run=args.dry_run,
-            write_output=preset.risk != "diagnostic",
-        )
+    settings = OptimizeJobSettings(
+        input_path=args.input,
+        output_path=args.output,
+        preset_name=args.preset,
+        force=args.force,
+        dry_run=args.dry_run,
+        write_output=preset.risk != "diagnostic",
     )
+    status = 0
+    if args.audit:
+        from usd_optimize_app.audit import run_audited
+
+        result, status = run_audited(settings)
+    else:
+        result = run_optimize_job(settings)
     worker_output = result.worker_output
     operation_results = result.operation_results
     if args.dry_run:
@@ -294,7 +304,7 @@ def _run_optimize(args: argparse.Namespace) -> int:
         for warning in result.warnings:
             print(f"  - {warning}")
     _print_operation_results(operation_results)
-    return 0
+    return status
 
 
 def _run_batch(args: argparse.Namespace) -> int:

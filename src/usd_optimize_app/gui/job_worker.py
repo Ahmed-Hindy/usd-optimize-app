@@ -6,15 +6,14 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
+from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
 from usd_optimize_app.backend import (
-    InputInspection,
     OptimizeJobSettings,
     build_optimize_request,
-    inspect_input_path,
+    read_inspection,
     run_optimize_job,
 )
 from usd_optimize_app.models import OptimizeResult
@@ -22,7 +21,6 @@ from usd_optimize_app.usd_runner import run_optimization
 
 MAX_LOG_TAIL_LINES = 80
 _LOG_TAIL_BLOCK_BYTES = 8 * 1024
-_INSPECTION_LOCK = Lock()
 
 
 class OptimizeJobThread(QThread):
@@ -93,6 +91,7 @@ class OptimizeJobThread(QThread):
 class InputDiagnosticsThread(QThread):
     """Run the read-only diagnostics preset for one inspected input."""
 
+    inspected = Signal(int, object)
     completed = Signal(int, object)
     failed = Signal(int, str)
 
@@ -110,6 +109,7 @@ class InputDiagnosticsThread(QThread):
         """Run diagnostics without leaving report files beside the source USD."""
         try:
             with TemporaryDirectory(prefix="usdopt_gui_diagnostics_") as temp_dir:
+                inspection_path = Path(temp_dir) / "inspection.json"
                 result = run_optimize_job(
                     OptimizeJobSettings(
                         input_path=self._input_path,
@@ -118,30 +118,15 @@ class InputDiagnosticsThread(QThread):
                         force=True,
                         write_output=False,
                         cancel_event=self._cancel_event,
+                        inspection_path=inspection_path,
                     )
                 )
+                inspection = read_inspection(inspection_path)
         except Exception as error:
             self.failed.emit(self._request_id, str(error))
             return
-        self.completed.emit(self._request_id, result)
-
-
-class InputInspectionThread(QThread):
-    """Inspect one input USD path without blocking the Qt event loop."""
-
-    inspected = Signal(int, object)
-
-    def __init__(self, input_path: Path, request_id: int) -> None:
-        super().__init__()
-        self._input_path = input_path
-        self._request_id = request_id
-
-    def run(self) -> None:
-        """Inspect the stage and retain the requested path for stale-result checks."""
-        # USD's Python bindings are not safe to import concurrently in this process.
-        with _INSPECTION_LOCK:
-            inspection: InputInspection = inspect_input_path(self._input_path)
         self.inspected.emit(self._request_id, inspection)
+        self.completed.emit(self._request_id, result)
 
 
 def _read_log_tail(log_path: Path, max_lines: int = MAX_LOG_TAIL_LINES) -> str:

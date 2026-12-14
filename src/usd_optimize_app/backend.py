@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +82,7 @@ class OptimizeJobSettings:
     write_output: bool = True
     cancel_event: Event | None = None
     prim_paths: tuple[str, ...] = ()
+    inspection_path: Path | None = None
 
 
 def get_environment_status() -> EnvironmentStatus:
@@ -138,15 +140,20 @@ def inspect_input_path(input_path: Path) -> InputInspection:
         stage = Usd.Stage.Open(str(resolved_path))
         if stage is None:
             return InputInspection(False, "USD stage could not be opened.")
-        scene_graph, prim_count, scene_graph_truncated = _build_scene_graph(stage)
-        root_prim_count = len(stage.GetPseudoRoot().GetAllChildren())
-        authored_reference_count = 0
-        authored_payload_count = 0
-        for prim in stage.TraverseAll():
-            authored_reference_count += int(prim.HasAuthoredReferences())
-            authored_payload_count += int(prim.HasAuthoredPayloads())
+        return inspect_open_stage(stage)
     except Exception as error:
         return InputInspection(False, f"Could not inspect USD stage: {error}")
+
+
+def inspect_open_stage(stage: object) -> InputInspection:
+    """Build the display tree and full-stage reference counts from one stage."""
+    scene_graph, prim_count, scene_graph_truncated = _build_scene_graph(stage)
+    root_prim_count = len(stage.GetPseudoRoot().GetAllChildren())
+    authored_reference_count = 0
+    authored_payload_count = 0
+    for prim in stage.TraverseAll():
+        authored_reference_count += int(prim.HasAuthoredReferences())
+        authored_payload_count += int(prim.HasAuthoredPayloads())
     prim_label = "prim" if prim_count == 1 else "prims"
     return InputInspection(
         True,
@@ -158,6 +165,18 @@ def inspect_input_path(input_path: Path) -> InputInspection:
         scene_graph,
         scene_graph_truncated,
     )
+
+
+def read_inspection(path: Path) -> InputInspection:
+    """Restore the bounded scene hierarchy returned by the diagnostic worker."""
+
+    def node(data: dict) -> SceneGraphNode:
+        children = tuple(node(child) for child in data.pop("children"))
+        return SceneGraphNode(children=children, **data)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    roots = tuple(node(root) for root in data.pop("scene_graph"))
+    return InputInspection(scene_graph=roots, **data)
 
 
 def _build_scene_graph(stage: object) -> tuple[tuple[SceneGraphNode, ...], int, bool]:
@@ -230,6 +249,7 @@ def build_optimize_request(settings: OptimizeJobSettings) -> OptimizeRequest:
         write_output=settings.write_output,
         prim_paths=normalize_prim_paths(settings.prim_paths),
         cancel_event=settings.cancel_event,
+        inspection_path=settings.inspection_path,
     )
 
 

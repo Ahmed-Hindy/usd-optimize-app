@@ -38,6 +38,7 @@ class OptimizeRequest:
     log_path: Path | None = None
     cancel_event: Event | None = None
     prim_paths: tuple[str, ...] = ()
+    inspection_path: Path | None = None
 
 
 @dataclass

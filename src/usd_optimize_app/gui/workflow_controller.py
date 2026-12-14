@@ -18,7 +18,7 @@ from usd_optimize_app.backend import (
     resolve_default_output_path,
 )
 from usd_optimize_app.constants import SUPPORTED_USD_EXTENSIONS
-from usd_optimize_app.diagnostics import parse_stage_metrics, parse_stage_stats
+from usd_optimize_app.diagnostics import stage_diagnostics
 from usd_optimize_app.gui.analysis_view import format_analysis_results
 from usd_optimize_app.gui.job_worker import OptimizeJobThread
 from usd_optimize_app.gui.log_view import append_log_text
@@ -284,9 +284,10 @@ class WorkflowController(QObject):
         self._results_panel.diagnostics_summary_label.setToolTip(message)
         self._results_panel.diagnostic_table.setRowCount(0)
 
-    def _render_stage_diagnostics(self, result: OptimizeResult) -> None:
-        stats = parse_stage_stats(result.worker_output)
-        metrics = parse_stage_metrics(result.worker_output)
+    def _render_stage_diagnostics(self, result: OptimizeResult) -> bool:
+        stats, metrics = stage_diagnostics(result)
+        if not stats and metrics.faces is None and metrics.vertices is None:
+            return False
         populate_diagnostics_table(self._results_panel.diagnostic_table, stats)
         total = next((stat for stat in stats if stat.prim_type == "Total"), None)
         details = [f"{total.numeric_count:,} prims"] if total is not None else []
@@ -297,6 +298,7 @@ class WorkflowController(QObject):
         summary = " · ".join(details) if details else "Stage diagnostics completed."
         self._results_panel.diagnostics_summary_label.setText(summary)
         self._results_panel.diagnostics_summary_label.setToolTip(summary)
+        return True
 
     def _refresh_presentation(self) -> None:
         preset = self._current_preset()
@@ -481,13 +483,10 @@ class WorkflowController(QObject):
         self._refresh_presentation()
 
     def _show_diagnostics(self, result: OptimizeResult) -> None:
-        stats = parse_stage_stats(result.worker_output)
-        if stats:
-            self._render_stage_diagnostics(result)
-        if result.operation_results:
-            self._results_panel.analysis_edit.setPlainText(
-                format_analysis_results(result.operation_results)
-            )
+        stats = self._render_stage_diagnostics(result)
+        analyses = [row for row in result.operation_results if row.get("operation") != "printStats"]
+        if analyses:
+            self._results_panel.analysis_edit.setPlainText(format_analysis_results(analyses))
             self._results_panel.set_analysis_visible(True)
             completion_message = "Analysis complete"
         elif stats:

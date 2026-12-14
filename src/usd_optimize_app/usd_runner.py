@@ -43,6 +43,7 @@ class WorkerJob:
     log_path: Path
     write_output: bool
     cancel_event: Event | None = None
+    inspection_path: Path | None = None
 
 
 def run_optimization(request: OptimizeRequest) -> OptimizeResult:
@@ -114,6 +115,7 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResult:
             log_path=log_path,
             write_output=request.write_output,
             cancel_event=request.cancel_event,
+            inspection_path=request.inspection_path,
         )
     )
 
@@ -156,6 +158,8 @@ def _run_worker_process(job: WorkerJob) -> WorkerExecution:
             "write_output": job.write_output,
             "result_path": str(result_path),
         }
+        if job.inspection_path is not None:
+            job_data["inspection_path"] = str(job.inspection_path)
         job_path.write_text(json.dumps(job_data, indent=2), encoding="utf-8")
         environment = _build_worker_environment(job.runtime_root)
         command = [sys.executable, "-m", "usd_optimize_app.runtime_worker", "--job", str(job_path)]
