@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TextIO
 
 from usd_optimize_app.backend import OptimizeJobSettings, build_optimize_request
 from usd_optimize_app.errors import OptimizeError
@@ -44,7 +45,9 @@ def _audit(
     return data, process.returncode
 
 
-def run_audited(settings: OptimizeJobSettings) -> tuple[OptimizeResult, int]:
+def run_audited(
+    settings: OptimizeJobSettings, *, stream: TextIO | None = None
+) -> tuple[OptimizeResult, int]:
     """Check for new errors without loading another OpenUSD build into this process."""
     request = build_optimize_request(settings)
     if request.dry_run or not request.write_output or request.input_path == request.output_path:
@@ -91,9 +94,10 @@ def run_audited(settings: OptimizeJobSettings) -> tuple[OptimizeResult, int]:
             errors = after["finding_summary"]["by_severity"]["error"]
             print(
                 f"Audit: {delta['new']} new, {delta['fixed']} fixed, "
-                f"{delta['unchanged']} unchanged ({errors} new error occurrences)"
+                f"{delta['unchanged']} unchanged ({errors} new error occurrences)",
+                file=stream,
             )
-            print(f"Audit report: {report}")
+            print(f"Audit report: {report}", file=stream)
             return result, status
     except (OSError, KeyError, TypeError) as exc:
         raise OptimizeError(f"Could not complete USD audit: {exc}") from exc

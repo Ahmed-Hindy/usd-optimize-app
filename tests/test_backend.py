@@ -14,6 +14,7 @@ from usd_optimize_app.backend import (
     run_batch_jobs,
 )
 from usd_optimize_app.errors import PresetError
+from usd_optimize_app.path_utils import default_diagnostic_report_path
 from usd_optimize_app.presets import load_preset
 
 
@@ -211,6 +212,28 @@ def test_batch_jobs_reject_outputs_that_are_another_batch_input(tmp_path: Path) 
         run_batch_jobs((first_input, second_input), tmp_path, "safe_publish", force=True)
 
 
+@pytest.mark.parametrize("shared_dir", [False, True])
+def test_diagnostic_batch_rejects_duplicate_reports_before_running(
+    monkeypatch, tmp_path: Path, shared_dir: bool
+) -> None:
+    if shared_dir:
+        inputs = (tmp_path / "a" / "asset.usda", tmp_path / "b" / "asset.usda")
+        output_dir = tmp_path / "reports"
+    else:
+        inputs = (tmp_path / "asset.usd", tmp_path / "asset.usda")
+        output_dir = None
+    monkeypatch.setattr(backend_module, "run_optimize_job", lambda _: pytest.fail("job started"))
+
+    with pytest.raises(PresetError, match=r"duplicate output paths: .*\.report\.json"):
+        run_batch_jobs(inputs, output_dir, "diagnostics", force=True)
+
+
+@pytest.mark.parametrize("name", ["bad/name", r"bad\name", "bad:name", "bad\x00name"])
+def test_diagnostic_report_rejects_invalid_filename_characters(name: str) -> None:
+    with pytest.raises(PresetError, match="Invalid preset name"):
+        default_diagnostic_report_path(Path("asset.usda"), name)
+
+
 def test_diagnostic_batch_ignores_output_collisions(monkeypatch, tmp_path: Path) -> None:
     input_path = tmp_path / "asset.usda"
     input_path.write_text("#usda 1.0\n", encoding="utf-8")
@@ -224,3 +247,21 @@ def test_diagnostic_batch_ignores_output_collisions(monkeypatch, tmp_path: Path)
     run_batch_jobs((input_path,), None, "diagnostics")
 
     assert captured_settings[0].write_output is False
+
+
+def test_build_optimize_request_uses_diagnostic_report_path_when_output_omitted(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "asset.usda"
+    input_path.write_text("#usda 1.0\n", encoding="utf-8")
+
+    request = build_optimize_request(
+        OptimizeJobSettings(
+            input_path=input_path,
+            output_path=None,
+            preset_name="find_overlaps",
+            write_output=False,
+        )
+    )
+
+    assert request.report_path == (tmp_path / "asset.find_overlaps.report.json").resolve()

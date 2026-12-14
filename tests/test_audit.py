@@ -12,7 +12,8 @@ from usd_optimize_app.models import OptimizeResult
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
-def test_audit_preserves_input_policy_and_gate(tmp_path, monkeypatch, capsys, exit_code):
+@pytest.mark.parametrize("json_mode", [True, False])
+def test_audit_preserves_input_policy_and_gate(tmp_path, monkeypatch, capsys, exit_code, json_mode):
     source = tmp_path / "input.usda"
     source.touch()
     output = tmp_path / "publish" / "output.usda"
@@ -46,6 +47,7 @@ def test_audit_preserves_input_policy_and_gate(tmp_path, monkeypatch, capsys, ex
         return SimpleNamespace(returncode=code)
 
     def optimize(request):
+        assert request.prim_paths == ("/World",)
         events.append("optimize")
         monkeypatch.setenv("PYTHONPATH", "optimizer-usd")
         request.output_path.touch()
@@ -54,9 +56,15 @@ def test_audit_preserves_input_policy_and_gate(tmp_path, monkeypatch, capsys, ex
     monkeypatch.setattr(audit.subprocess, "run", fake_process)
     monkeypatch.setattr(audit, "run_optimization", optimize)
     args = ["optimize", "--input", str(source), "--output", str(output), "--audit"]
+    args += ["--prim-path", "/World"]
+    if json_mode:
+        args.append("--json")
     assert main(args) == exit_code
     assert events == ["before", "optimize", "after"]
-    assert f"{exit_code} new" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    if json_mode:
+        assert json.loads(captured.out)["audit_exit_code"] == exit_code
+    assert f"{exit_code} new" in (captured.err if json_mode else captured.out)
     assert main(args) == 1
     assert "already exists" in capsys.readouterr().err
     assert len(events) == 3

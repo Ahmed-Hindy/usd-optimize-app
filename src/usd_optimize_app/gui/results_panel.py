@@ -208,14 +208,14 @@ class ResultsPanel(QFrame):
             self._overview_section("WORKFLOW", self.overview_workflow_value), stretch=1
         )
         overview_box_layout.addLayout(overview_meta_row)
-        overview_box_layout.addLayout(self._overview_section("LATEST RUN", self.overview_result_value))
+        overview_box_layout.addLayout(
+            self._overview_section("LATEST RUN", self.overview_result_value)
+        )
         overview_layout.addWidget(overview_box)
 
         statistics_title = QLabel("STAGE STATISTICS")
         statistics_title.setObjectName("StatusCaption")
-        statistics_title.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
+        statistics_title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         overview_layout.addWidget(statistics_title)
         overview_layout.addWidget(self.diagnostics_summary_label)
         overview_layout.addWidget(self.diagnostic_table, stretch=1)
@@ -266,9 +266,7 @@ class ResultsPanel(QFrame):
         for col in (1, 2, 3):
             item = table.horizontalHeaderItem(col)
             if item is not None:
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                )
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     @staticmethod
     def _read_only_text(placeholder: str) -> QPlainTextEdit:
@@ -290,15 +288,11 @@ class ResultsPanel(QFrame):
         layout.setSpacing(4)
         self.heading_title = QLabel(title)
         self.heading_title.setObjectName("SectionTitle")
-        self.heading_title.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
+        self.heading_title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.heading_hint = QLabel(hint)
         self.heading_hint.setObjectName("SectionHint")
         self.heading_hint.setWordWrap(True)
-        self.heading_hint.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
+        self.heading_hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.heading_title)
         layout.addWidget(self.heading_hint)
         layout.addSpacing(4)
@@ -320,4 +314,3 @@ class ResultsPanel(QFrame):
         layout.addWidget(caption)
         layout.addWidget(value)
         return layout
-
