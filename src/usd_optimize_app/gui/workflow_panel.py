@@ -202,9 +202,7 @@ class WorkflowPanel(QFrame):
         self.operation_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.operation_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.operation_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.operation_list.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
+        self.operation_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.input_state_label = self._wrapped_label("")
         self.input_state_label.setObjectName("InlineState")
         self.input_state_label.setVisible(False)
@@ -280,9 +278,7 @@ class WorkflowPanel(QFrame):
         steps_stack.setSpacing(6)
         operations_label = QLabel("WORKFLOW STEPS")
         operations_label.setObjectName("StatusCaption")
-        operations_label.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
+        operations_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         steps_stack.addWidget(operations_label)
         steps_stack.addWidget(self.operation_list)
         layout.addLayout(steps_stack)
@@ -415,4 +411,3 @@ class WorkflowPanel(QFrame):
         rule.setFrameShadow(QFrame.Shadow.Plain)
         layout.addWidget(rule)
         return layout
-

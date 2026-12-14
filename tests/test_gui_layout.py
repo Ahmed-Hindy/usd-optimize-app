@@ -80,11 +80,5 @@ def test_folder_icon_and_diagnostic_table_read_only_config(window: MainWindow) -
     assert not folder_icon.isNull()
     assert not folder_icon.pixmap(16, 16).isNull()
     assert workflow.input_state_label.isHidden()
-    assert (
-        results.diagnostic_table.editTriggers()
-        == QAbstractItemView.EditTrigger.NoEditTriggers
-    )
-    assert (
-        results.diagnostic_table.selectionMode()
-        == QAbstractItemView.SelectionMode.NoSelection
-    )
+    assert results.diagnostic_table.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
+    assert results.diagnostic_table.selectionMode() == QAbstractItemView.SelectionMode.NoSelection

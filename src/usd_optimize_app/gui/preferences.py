@@ -69,4 +69,3 @@ class GuiPreferences:
 def _coerce_string(value: object) -> str:
     """Return a settings value as a stripped string."""
     return value.strip() if isinstance(value, str) else ""
-

@@ -106,4 +106,3 @@ def _build_item(node: SceneGraphNode) -> QTreeWidgetItem:
     for child in node.children:
         item.addChild(_build_item(child))
     return item
-

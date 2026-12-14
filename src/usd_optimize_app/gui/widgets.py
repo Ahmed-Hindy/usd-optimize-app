@@ -80,4 +80,3 @@ class NoWheelComboBox(QComboBox):
         chevron.lineTo(QPointF(center_x + 4.0, center_y - 1.8))
         painter.drawPath(chevron)
         painter.end()
-

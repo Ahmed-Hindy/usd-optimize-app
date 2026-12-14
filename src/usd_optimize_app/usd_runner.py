@@ -147,9 +147,7 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResult:
         operation_results=worker_execution.operation_results,
         warnings=list(scope_plan.warnings),
         input_size_bytes=input_size_bytes,
-        output_size_bytes=(
-            _file_size(output_path) if request.write_output else None
-        ),
+        output_size_bytes=(_file_size(output_path) if request.write_output else None),
     )
     write_result_report(result, report_path)
     return result

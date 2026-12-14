@@ -19,13 +19,9 @@ def populate_diagnostics_table(table: QTableWidget, stats: list[StageStat]) -> N
             display_value = f"{int(value):,}" if column_index > 0 and value.isdigit() else value
             item = QTableWidgetItem(display_value)
             if column_index == 0:
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-                )
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             else:
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                )
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             if is_total:
                 font = QFont(item.font())
                 font.setBold(True)
@@ -33,4 +29,3 @@ def populate_diagnostics_table(table: QTableWidget, stats: list[StageStat]) -> N
                 item.setForeground(QColor("#f2eee5"))
             table.setItem(row_index, column_index, item)
     table.resizeColumnsToContents()
-

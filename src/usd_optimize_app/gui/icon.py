@@ -54,4 +54,3 @@ def _render_folder_pixmap(size: int, color: QColor) -> QPixmap:
     painter.drawLine(flap_rect.topLeft(), flap_rect.topRight())
     painter.end()
     return pixmap
-

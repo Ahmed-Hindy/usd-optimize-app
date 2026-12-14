@@ -181,4 +181,3 @@ QProgressBar {
 }
 QProgressBar::chunk { background-color: #b47b43; border-radius: 2px; }
 """
-

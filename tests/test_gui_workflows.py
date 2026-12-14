@@ -244,9 +244,7 @@ def test_shutdown_cancels_and_joins_active_job(window: MainWindow) -> None:
     assert active_job.wait_timeout == 5_000
 
 
-def test_runtime_retry_button_refreshes_environment_status(
-    window: MainWindow, monkeypatch
-) -> None:
+def test_runtime_retry_button_refreshes_environment_status(window: MainWindow, monkeypatch) -> None:
     refreshed = []
     monkeypatch.setattr(
         window._controller,
@@ -271,6 +269,8 @@ def test_shutdown_prevents_late_focus_commit(
     window._controller.commit_input(False)
 
     assert inspected == []
+
+
 def test_write_result_updates_overview_summary_with_size_delta_and_resets_on_inspect(
     window: MainWindow, monkeypatch, tmp_path: Path
 ) -> None:

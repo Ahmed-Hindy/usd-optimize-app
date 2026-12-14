@@ -94,6 +94,7 @@ def test_filter_preserves_hidden_job_scope_until_explicitly_cleared(
     )
     captured_settings = []
     monkeypatch.setattr(window._controller, "_start_job", captured_settings.append)
+    window._set_runtime_state(True, "Runtime ready")
     hero = results.scene_tree.topLevelItem(0)
     hero.setSelected(True)
     results.scene_filter_edit.setText("Props")
