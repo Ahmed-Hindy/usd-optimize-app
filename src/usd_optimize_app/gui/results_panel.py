@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -22,7 +23,11 @@ from PySide6.QtWidgets import (
 )
 
 from usd_optimize_app.gui.log_view import configure_log_view
-from usd_optimize_app.gui.scene_graph_view import configure_scene_tree, selected_prim_paths
+from usd_optimize_app.gui.scene_graph_view import (
+    configure_scene_tree,
+    filter_scene_tree,
+    selected_prim_paths,
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +37,7 @@ class OverviewState:
     stage: str = "Choose an input USD to inspect its hierarchy."
     scope: str = "Entire stage"
     workflow: str = "Choose a workflow"
+    latest_result: str = "No workflow run yet."
 
 
 class ResultsPanel(QFrame):
@@ -46,6 +52,9 @@ class ResultsPanel(QFrame):
         self._build_layout()
         self.scene_tree.itemSelectionChanged.connect(self.scope_changed)
         self.clear_scope_button.clicked.connect(self.scene_tree.clearSelection)
+        self.scene_filter_edit.textChanged.connect(
+            lambda text: filter_scene_tree(self.scene_tree, text)
+        )
 
     @property
     def selected_paths(self) -> tuple[str, ...]:
@@ -57,6 +66,7 @@ class ResultsPanel(QFrame):
         self.overview_stage_value.setText(state.stage)
         self.overview_scope_value.setText(state.scope)
         self.overview_workflow_value.setText(state.workflow)
+        self.overview_result_value.setText(state.latest_result)
         self.compact_stage_value.setText(state.stage)
         self.compact_scope_value.setText(state.scope)
         self.compact_workflow_value.setText(state.workflow)
@@ -114,6 +124,9 @@ class ResultsPanel(QFrame):
         self.clear_scope_button = QPushButton("Clear selection")
         self.clear_scope_button.setToolTip("Reset scope to the entire USD stage")
         self.clear_scope_button.setEnabled(False)
+        self.scene_filter_edit = QLineEdit()
+        self.scene_filter_edit.setPlaceholderText("Filter prims by name or path...")
+        self.scene_filter_edit.setClearButtonEnabled(True)
         self.scene_tree = QTreeWidget()
         configure_scene_tree(self.scene_tree)
         self.diagnostics_summary_label = self._wrapped_label(
@@ -130,6 +143,7 @@ class ResultsPanel(QFrame):
         self.overview_stage_value = self._wrapped_label()
         self.overview_scope_value = self._wrapped_label()
         self.overview_workflow_value = self._wrapped_label()
+        self.overview_result_value = self._wrapped_label("No workflow run yet.")
         self.compact_stage_value = self._wrapped_label()
         self.compact_scope_value = self._wrapped_label()
         self.compact_workflow_value = self._wrapped_label()
@@ -194,6 +208,7 @@ class ResultsPanel(QFrame):
             self._overview_section("WORKFLOW", self.overview_workflow_value), stretch=1
         )
         overview_box_layout.addLayout(overview_meta_row)
+        overview_box_layout.addLayout(self._overview_section("LATEST RUN", self.overview_result_value))
         overview_layout.addWidget(overview_box)
 
         statistics_title = QLabel("STAGE STATISTICS")
@@ -219,6 +234,7 @@ class ResultsPanel(QFrame):
         scope_row.addWidget(self.scene_scope_label, stretch=1)
         scope_row.addWidget(self.clear_scope_button)
         scene_layout.addWidget(scope_box)
+        scene_layout.addWidget(self.scene_filter_edit)
         scene_layout.addWidget(self.scene_tree, stretch=1)
         self.scene_tab_index = self.tabs.addTab(self.scene_tab, "Scene")
 

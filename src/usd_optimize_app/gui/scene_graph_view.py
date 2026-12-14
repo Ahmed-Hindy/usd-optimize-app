@@ -38,13 +38,41 @@ def populate_scene_tree(tree: QTreeWidget, roots: tuple[SceneGraphNode, ...]) ->
 
 
 def selected_prim_paths(tree: QTreeWidget) -> tuple[str, ...]:
-    """Return USD paths stored on the currently selected hierarchy items."""
+    """Return all selected USD paths, including rows hidden by the filter."""
     paths = []
-    for item in tree.selectedItems():
-        path = item.data(0, Qt.ItemDataRole.UserRole)
+    # QTreeWidget.selectedItems() omits hidden rows and can widen the job scope.
+    for index in tree.selectionModel().selectedRows(0):
+        path = index.data(Qt.ItemDataRole.UserRole)
         if isinstance(path, str) and path:
             paths.append(path)
     return normalize_prim_paths(paths)
+
+
+def filter_scene_tree(tree: QTreeWidget, query: str) -> None:
+    """Show prims matching a case-insensitive name or path query and their ancestors."""
+    needle = query.strip().lower()
+    for index in range(tree.topLevelItemCount()):
+        _filter_item(tree.topLevelItem(index), needle)
+
+
+def _filter_item(item: QTreeWidgetItem, needle: str) -> bool:
+    child_matches = False
+    for index in range(item.childCount()):
+        if _filter_item(item.child(index), needle):
+            child_matches = True
+
+    if not needle:
+        item.setHidden(False)
+        return True
+
+    prim_name = item.text(0).lower()
+    prim_path = str(item.data(0, Qt.ItemDataRole.UserRole) or "").lower()
+    self_matches = needle in prim_name or needle in prim_path
+    visible = self_matches or child_matches
+    item.setHidden(not visible)
+    if child_matches:
+        item.setExpanded(True)
+    return visible
 
 
 def _build_item(node: SceneGraphNode) -> QTreeWidgetItem:

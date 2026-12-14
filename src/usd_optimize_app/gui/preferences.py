@@ -8,6 +8,7 @@ from PySide6.QtCore import QSettings
 
 LAST_INPUT_KEY = "paths/last_input"
 LAST_OUTPUT_KEY = "paths/last_output"
+LAST_WORKFLOW_KEY = "workflow/last_selected"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,15 @@ class GuiPreferences:
             self._settings.sync()
         except RuntimeError:
             return
+
+    def load_workflow(self) -> str:
+        """Return the last selected workflow identifier."""
+        return _coerce_string(self._settings.value(LAST_WORKFLOW_KEY, ""))
+
+    def save_workflow(self, workflow_name: str) -> None:
+        """Save the active workflow identifier."""
+        self._settings.setValue(LAST_WORKFLOW_KEY, workflow_name.strip())
+        self._settings.sync()
 
 
 def _coerce_string(value: object) -> str:
