@@ -81,7 +81,7 @@ def _build_item(node: SceneGraphNode) -> QTreeWidgetItem:
     item.setForeground(1, QColor("#9e9a91"))
 
     if not node.is_active or not node.is_loaded:
-        muted_color = QColor("#6f7479")
+        muted_color = QColor("#959a9f")
         italic_font = QFont(item.font(0))
         italic_font.setItalic(True)
         for col in (0, 1):

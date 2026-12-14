@@ -185,6 +185,8 @@ class WorkflowPanel(QFrame):
     def _build_widgets(self) -> None:
         self._running = False
         self.input_edit = QLineEdit()
+        # Let the window validate dropped USD URLs and start inspection.
+        self.input_edit.setAcceptDrops(False)
         self.input_edit.setPlaceholderText("Choose a USD file or drop it here")
         self.input_edit.setToolTip(
             "Enter or drop a local .usd, .usda, or .usdc path, then press Enter."

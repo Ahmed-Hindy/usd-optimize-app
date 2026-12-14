@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractItemView, QFormLayout, QToolButton
 
 from usd_optimize_app.gui.icon import create_folder_icon
@@ -81,4 +82,14 @@ def test_folder_icon_and_diagnostic_table_read_only_config(window: MainWindow) -
     assert not folder_icon.pixmap(16, 16).isNull()
     assert workflow.input_state_label.isHidden()
     assert results.diagnostic_table.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
-    assert results.diagnostic_table.selectionMode() == QAbstractItemView.SelectionMode.NoSelection
+    assert not workflow.input_edit.acceptDrops()
+    assert window.acceptDrops()
+    table = results.diagnostic_table
+    assert table.selectionMode() == QAbstractItemView.SelectionMode.SingleSelection
+    assert table.selectionBehavior() == QAbstractItemView.SelectionBehavior.SelectRows
+    assert table.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    table.setRowCount(2)
+    table.setCurrentCell(0, 0)
+    window._set_runtime_state(True, "Ready")
+    QTest.keyClick(table, Qt.Key.Key_Down)
+    assert table.currentRow() == 1
