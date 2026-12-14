@@ -164,3 +164,22 @@ def test_worker_failure_clears_pending_inspection(monkeypatch, tmp_path):
     thread.failed.emit(thread.request_id, "failed to open")
     assert controller.has_error and not controller.diagnostics_pending
     assert controller.blocking_reason() == "failed to open"
+
+
+def test_controller_allows_workflows_when_diagnostics_fail(monkeypatch, tmp_path: Path) -> None:
+    _install_fake_threads(monkeypatch)
+    controller = StageInspectionController()
+    input_path = tmp_path / "asset.usda"
+    controller.inspect(input_path)
+    completed_scenes = []
+    controller.scene_completed.connect(completed_scenes.append)
+    thread = _FakeDiagnosticsThread.instances[-1]
+    scene = InputInspection(True, "Scene loaded", 1)
+    thread.inspected.emit(thread.request_id, scene)
+    thread.failed.emit(thread.request_id, "worker failed")
+
+    assert completed_scenes == [scene]
+    assert controller.scene_result is scene
+    assert controller.diagnostics_pending is False
+    assert controller.diagnostics_error == "worker failed"
+    assert controller.blocking_reason() is None

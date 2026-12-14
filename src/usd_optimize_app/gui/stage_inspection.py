@@ -52,8 +52,6 @@ class StageInspectionController(QObject):
             return self._scene_result.message
         if self._diagnostics_pending:
             return "Inspecting stage diagnostics."
-        if self._diagnostics_error:
-            return f"Stage diagnostics failed: {self._diagnostics_error}"
         return None
 
     def inspect(self, input_path: Path) -> None:
@@ -111,7 +109,8 @@ class StageInspectionController(QObject):
             return
         self._diagnostics_pending = False
         self._diagnostics_error = message
-        self._on_scene_completed(request_id, InputInspection(False, message))
+        if self._scene_result is None:
+            self._on_scene_completed(request_id, InputInspection(False, message))
         self.diagnostics_failed.emit(message)
 
     def _remove_diagnostics_thread(self, thread: InputDiagnosticsThread) -> None:

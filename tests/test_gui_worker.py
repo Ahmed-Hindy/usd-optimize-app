@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from usd_optimize_app.backend import OptimizeJobSettings
 from usd_optimize_app.gui import job_worker
 from usd_optimize_app.gui.job_worker import (
@@ -49,6 +51,34 @@ def test_input_diagnostics_thread_runs_read_only_preset(monkeypatch, tmp_path: P
     assert completed[0][1].worker_output == "| Total  1  0  0 |"
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (None, []),
+        ("{", []),
+        ('{"is_valid":true,"message":"OK","scene_graph":[]}', [(8, "OK")]),
+    ],
+)
+def test_diagnostics_failure_preserves_completed_inspection(
+    monkeypatch, tmp_path: Path, payload, expected
+) -> None:
+    def fake_run(settings):
+        if payload is not None:
+            settings.inspection_path.write_text(payload, encoding="utf-8")
+        raise RuntimeError("diagnostics failed")
+
+    monkeypatch.setattr(job_worker, "run_optimize_job", fake_run)
+    thread = InputDiagnosticsThread(tmp_path / "asset.usda", request_id=8)
+    events = []
+    thread.inspected.connect(lambda request_id, value: events.append((request_id, value.message)))
+    thread.failed.connect(lambda request_id, error: events.append((request_id, error)))
+    thread.completed.connect(lambda request_id, result: events.append((request_id, result)))
+
+    thread.run()
+
+    assert events == [*expected, (8, "diagnostics failed")]
+
+
 def test_optimize_thread_executes_a_prebuilt_normalized_request(
     monkeypatch,
     tmp_path: Path,
@@ -86,6 +116,47 @@ def test_optimize_thread_executes_a_prebuilt_normalized_request(
 
     assert captured_requests[0].prim_paths == ("/World/Asset",)
     assert "Scope: 1 selected prim root(s) and descendants.\n" in output_messages
+
+
+def test_optimize_thread_skips_redundant_log_tail_after_live_streaming(
+    monkeypatch, tmp_path: Path
+) -> None:
+    input_path = tmp_path / "input.usda"
+    output_path = tmp_path / "output.usda"
+    log_path = tmp_path / "output.usda.log"
+    input_path.write_text("#usda 1.0\n", encoding="utf-8")
+    log_path.write_text("live line\n", encoding="utf-8")
+
+    def fake_run(request):
+        assert request.on_output is not None
+        request.on_output("live line\n")
+        return OptimizeResult(
+            input_path=input_path,
+            output_path=output_path,
+            preset_name="safe_publish",
+            success=True,
+            duration_seconds=0.1,
+            operations=["computeExtents"],
+            log_path=log_path,
+            worker_output="live line",
+        )
+
+    monkeypatch.setattr(job_worker, "run_optimization", fake_run)
+    thread = OptimizeJobThread(
+        OptimizeJobSettings(
+            input_path=input_path,
+            output_path=output_path,
+            preset_name="safe_publish",
+        )
+    )
+    output_messages: list[str] = []
+    thread.output_received.connect(output_messages.append)
+
+    thread.run()
+
+    assert f"Optimized: {output_path}\n" in output_messages
+    assert output_messages.count("live line\n") == 1
+    assert not any("Worker log tail" in message for message in output_messages)
 
 
 def test_read_log_tail_limits_gui_log_output(tmp_path: Path) -> None:

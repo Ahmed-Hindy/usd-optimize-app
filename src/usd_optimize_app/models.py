@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -39,6 +40,7 @@ class OptimizeRequest:
     cancel_event: Event | None = None
     prim_paths: tuple[str, ...] = ()
     inspection_path: Path | None = None
+    on_output: Callable[[str], None] | None = None
 
 
 @dataclass

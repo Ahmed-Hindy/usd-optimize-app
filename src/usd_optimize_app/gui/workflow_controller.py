@@ -346,7 +346,10 @@ class WorkflowController(QObject):
         self._refresh_overview(preset, paths)
         if not running:
             if reason is None:
-                self._set_status("Ready to run", "success")
+                if self._inspection_controller.diagnostics_error:
+                    self._set_status("Ready to run (stage diagnostics unavailable)", "warning")
+                else:
+                    self._set_status("Ready to run", "success")
             else:
                 kind = (
                     "error"
@@ -494,7 +497,9 @@ class WorkflowController(QObject):
         self._active_job.output_received.connect(
             lambda text: append_log_text(self._results_panel.log_edit, text)
         )
-        self._active_job.succeeded.connect(self._on_job_succeeded)
+        self._active_job.succeeded.connect(
+            lambda result: self._on_job_succeeded(result, write_output=settings.write_output)
+        )
         self._active_job.failed.connect(self._on_job_failed)
         self._active_job.finished.connect(self._on_thread_finished)
         self._active_job.finished.connect(self._active_job.deleteLater)
@@ -504,9 +509,9 @@ class WorkflowController(QObject):
         self._set_status("Workflow running…", "info")
         self._active_job.start()
 
-    def _on_job_succeeded(self, result: OptimizeResult) -> None:
+    def _on_job_succeeded(self, result: OptimizeResult, *, write_output: bool = True) -> None:
         append_log_text(self._results_panel.log_edit, "\nFinished successfully.\n")
-        if result.worker_output:
+        if not write_output:
             self._show_diagnostics(result)
             return
         self._latest_result_summary = self._format_write_result_summary(result)
