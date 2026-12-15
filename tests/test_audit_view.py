@@ -120,3 +120,24 @@ def test_audit_requires_copy_and_checks_sidecars(window, tmp_path, monkeypatch):
     workflow.workflow_combo.setCurrentIndex(workflow.workflow_combo.findData("find_overlaps"))
     assert workflow.audit_box.isHidden()
     assert not workflow.audit_checkbox.isEnabled()
+
+
+def test_audited_copy_only_forces_confirmed_files(window, tmp_path, monkeypatch):
+    workflow = window._workflow_panel
+    controller = window._controller
+    workflow.audit_checkbox.setChecked(True)
+    workflow.set_input_path(str(tmp_path / "source.usda"))
+    output = tmp_path / "copy.usda"
+    workflow.set_output_path(str(output))
+    jobs = []
+    monkeypatch.setattr(
+        controller,
+        "_start_job",
+        lambda settings, confirmed: jobs.append((settings.force, set(confirmed))),
+    )
+    monkeypatch.setattr(controller, "_confirm_replacement", lambda *_: True)
+    controller.run_job()
+    report = audit_paths(output)[1]
+    report.touch()
+    controller.run_job()
+    assert jobs == [(False, set()), (True, {report})]

@@ -19,6 +19,27 @@ from usd_optimize_app.runtime_paths import resolve_runtime_paths
 from usd_optimize_app.usd_env import find_runtime_root
 from usd_optimize_app.usd_runner import run_optimization
 
+# File identity, size and modification time at overwrite confirmation.
+DestinationSnapshot = dict[Path, tuple[int, int, int, int]]
+
+
+def snapshot_destinations(*paths: Path) -> DestinationSnapshot:
+    """Record only existing destinations, so a newly appeared file is a change."""
+    snapshot = {}
+    for path in paths:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        snapshot[path] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return snapshot
+
+
+def _check_destinations(expected: DestinationSnapshot, *paths: Path) -> None:
+    """Refuse to overwrite files created or changed while waiting on other processes."""
+    if snapshot_destinations(*paths) != expected:
+        raise OptimizeError("Output or audit files changed during the run. Check them and retry.")
+
 
 class AuditAfterWriteError(OptimizeError):
     """Report a failed output audit while preserving the optimized copy."""
@@ -95,6 +116,7 @@ def run_audited(
     *,
     stream: TextIO | None = None,
     include_details: bool = False,
+    confirmed: DestinationSnapshot | None = None,
 ) -> tuple[OptimizeResult, int]:
     """Check for new errors without loading another OpenUSD build into this process."""
     request = (
@@ -124,7 +146,10 @@ def run_audited(
 
     output = request.output_path
     baseline, full, report = audit_paths(output)
-    reports = (baseline, full, report) if include_details else (baseline, report)
+    # A forced CLI rerun must retire any previous GUI-only full report too.
+    reports = (baseline, full, report)
+    if confirmed is None:
+        confirmed = snapshot_destinations(output, *reports)
     for path in (output, *reports):
         if path.exists() and not request.force:
             raise OptimizeError(f"Output already exists: {path}. Use --force to replace it.")
@@ -155,11 +180,14 @@ def run_audited(
                 Path(config).touch()
             if request.cancel_event and request.cancel_event.is_set():
                 raise OptimizeError("Optimization cancelled.")
+            _check_destinations(confirmed, output, *reports)
             result = run_optimization(request)
-            if request.force:
-                for path in reports:
-                    path.unlink(missing_ok=True)
+            old_reports = {path: stamp for path, stamp in confirmed.items() if path in reports}
+            _check_destinations(old_reports, *reports)
+            for path in old_reports:
+                path.unlink()
             before_file.replace(baseline)
+            saved = snapshot_destinations(output, baseline)
             if request.on_output:
                 request.on_output("Comparing the optimized copy against the input...\n")
             details = ["--write-baseline", str(pending / full.name)] if include_details else []
@@ -181,6 +209,7 @@ def run_audited(
             )
             delta = after["baseline"]
             errors = after["finding_summary"]["by_severity"]["error"]
+            _check_destinations(saved, output, *reports)
             if include_details:
                 (pending / full.name).replace(full)
             comparison_file.replace(report)

@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QTreeWidgetItemIterator
 
+from usd_optimize_app.audit import DestinationSnapshot, snapshot_destinations
 from usd_optimize_app.audit_results import AuditComparison, audit_paths
 from usd_optimize_app.backend import (
     InputInspection,
@@ -177,18 +178,38 @@ class WorkflowController(QObject):
         if not input_text:
             self._show_error("Choose an input USD path.")
             return
-        if not self._confirm_output_replacement(preset, Path(input_text)):
+        output_path = self._effective_output_path()
+        confirmed = None
+        if output_path is not None and self._workflow_panel.audit_checkbox.isChecked():
+            output = output_path.resolve()
+            if output == Path(input_text).expanduser().resolve():
+                self._show_error("Scene Audit requires a separate output USD. Choose another path.")
+                return
+            try:
+                confirmed = snapshot_destinations(output, *audit_paths(output))
+            except OSError as exc:
+                self._show_error(str(exc))
+                return
+            if confirmed and not self._confirm_replacement(
+                "Confirm file replacement",
+                "Replace these files for the audited run?\n\n" + "\n".join(map(str, confirmed)),
+            ):
+                return
+        elif not self._confirm_output_replacement(preset, Path(input_text)):
             return
         self._preferences.save_input_path(input_text)
         settings = OptimizeJobSettings(
             input_path=Path(input_text),
-            output_path=self._effective_output_path(),
+            output_path=output_path,
             preset_name=preset.name,
-            force=True,
+            force=bool(confirmed) if confirmed is not None else True,
             write_output=preset.risk != "diagnostic",
             prim_paths=self._results_panel.selected_paths,
         )
-        self._start_job(settings)
+        if confirmed is not None:
+            self._start_job(settings, confirmed=confirmed)
+        else:
+            self._start_job(settings)
 
     def cancel_job(self) -> None:
         """Request cancellation of the active job."""
@@ -501,16 +522,6 @@ class WorkflowController(QObject):
         if preset.risk == "diagnostic":
             return True
         output_path = self._effective_output_path()
-        if output_path is not None and self._workflow_panel.audit_checkbox.isChecked():
-            output = output_path.resolve()
-            if output == input_path.expanduser().resolve():
-                self._show_error("Scene Audit requires a separate output USD. Choose another path.")
-                return False
-            existing = [path for path in (output, *audit_paths(output)) if path.exists()]
-            return not existing or self._confirm_replacement(
-                "Confirm file replacement",
-                "Replace these files for the audited run?\n\n" + "\n".join(map(str, existing)),
-            )
         if output_path is None or not output_path.exists():
             return True
         resolved_input = input_path.expanduser().resolve()
@@ -524,13 +535,14 @@ class WorkflowController(QObject):
             "Confirm output replacement", f"Replace the existing output file?\n\n{resolved_output}"
         )
 
-    def _start_job(self, settings: OptimizeJobSettings) -> None:
+    def _start_job(
+        self, settings: OptimizeJobSettings, *, confirmed: DestinationSnapshot | None = None
+    ) -> None:
         self._results_panel.clear_log()
         self._latest_result_summary = "Running…"
         self._audit_outcome = None
         self._results_panel.hide_audit()
-        audit = settings.write_output and self._workflow_panel.audit_checkbox.isChecked()
-        self._active_job = OptimizeJobThread(settings, audit=audit)
+        self._active_job = OptimizeJobThread(settings, audit_snapshot=confirmed)
         self._active_job.audit_completed.connect(self._on_audit_completed)
         self._active_job.audit_failed.connect(self._on_audit_failed)
         self._run_started_at = monotonic()

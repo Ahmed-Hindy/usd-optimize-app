@@ -12,7 +12,7 @@ from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
-from usd_optimize_app.audit import AuditAfterWriteError, run_audited
+from usd_optimize_app.audit import AuditAfterWriteError, DestinationSnapshot, run_audited
 from usd_optimize_app.audit_results import load_comparison
 from usd_optimize_app.backend import (
     OptimizeJobSettings,
@@ -36,9 +36,11 @@ class OptimizeJobThread(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, settings: OptimizeJobSettings, *, audit: bool = False) -> None:
+    def __init__(
+        self, settings: OptimizeJobSettings, *, audit_snapshot: DestinationSnapshot | None = None
+    ) -> None:
         super().__init__()
-        self._audit = audit
+        self._audit_snapshot = audit_snapshot
         self._cancel_event = Event()
         self._streamed_output = False
         self._settings = replace(
@@ -66,7 +68,11 @@ class OptimizeJobThread(QThread):
                 )
             else:
                 self.output_received.emit("Scope: entire stage.\n")
-            result = self._run_audited(request) if self._audit else run_optimization(request)
+            result = (
+                self._run_audited(request)
+                if self._audit_snapshot is not None
+                else run_optimization(request)
+            )
         except Exception as error:
             self.failed.emit(str(error))
             return
@@ -78,7 +84,9 @@ class OptimizeJobThread(QThread):
         """Report copy success independently of the output audit and its policy gate."""
         summary = StringIO()
         try:
-            result, status = run_audited(request, stream=summary, include_details=True)
+            result, status = run_audited(
+                request, stream=summary, include_details=True, confirmed=self._audit_snapshot
+            )
         except AuditAfterWriteError as exc:
             self.audit_failed.emit(str(exc))
             return exc.result

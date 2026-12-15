@@ -195,14 +195,15 @@ def test_audit_and_copy_outcomes_are_separate(monkeypatch, tmp_path, outcome):
     result = OptimizeResult(source, output, "safe_publish", True, 0, [])
     comparison = AuditComparison(0, 0, 0, (), outcome != "gate", tmp_path / "result.json")
     settings = OptimizeJobSettings(source, output, "safe_publish", prim_paths=("/World",))
-    worker = OptimizeJobThread(settings, audit=True)
+    worker = OptimizeJobThread(settings, audit_snapshot={})
     events = []
     worker.audit_completed.connect(lambda data: events.append(("comparison", data)))
     worker.audit_failed.connect(lambda message: events.append(("audit_error", message)))
     worker.succeeded.connect(lambda value: events.append(("saved", value)))
     worker.failed.connect(lambda message: events.append(("failure", message)))
 
-    def run(request, *, stream, include_details):
+    def run(request, *, stream, include_details, confirmed):
+        assert confirmed == {}
         assert include_details
         assert request.cancel_event is not None
         assert request.prim_paths == ("/World",)

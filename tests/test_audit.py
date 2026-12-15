@@ -190,3 +190,44 @@ def test_audit_rejects_an_output_hard_link_to_the_input(tmp_path):
     settings = OptimizeJobSettings(source, output, "safe_publish", force=True)
     with pytest.raises(OptimizeError, match="separate USD copy"):
         audit.run_audited(settings, include_details=True)
+
+
+@pytest.mark.parametrize("phase", ["input", "optimize", "output", "cli"])
+def test_report_changes_during_audit_are_preserved(tmp_path, monkeypatch, phase):
+    source = tmp_path / "source.usda"
+    source.touch()
+    output = tmp_path / "copy.usda"
+    before, full, delta = audit.audit_paths(output)
+    full.write_text("old GUI report")
+    confirmed = audit.snapshot_destinations(output, before, full, delta)
+    settings = OptimizeJobSettings(source, output, "safe_publish", force=True)
+    monkeypatch.setattr(audit.shutil, "which", lambda name: "audit-cli")
+
+    def run(executable, env, stage, report, *options, compare=False, **kwargs):
+        if (phase == "input" and not compare) or (phase == "output" and compare):
+            delta.write_text("another job")
+        report.write_text("{}")
+        return {
+            "baseline": {"new": 0, "fixed": 0, "unchanged": 0},
+            "finding_summary": {"by_severity": {"error": 0}},
+        }, 0
+
+    def optimize(request):
+        output.touch()
+        if phase == "optimize":
+            full.write_text("another job")
+        return OptimizeResult(source, output, "safe_publish", True, 0, [])
+
+    monkeypatch.setattr(audit, "_audit", run)
+    monkeypatch.setattr(audit, "run_optimization", optimize)
+    if phase == "cli":
+        audit.run_audited(settings)
+        assert not full.exists()
+        assert delta.exists()
+    else:
+        error = OptimizeError if phase == "input" else audit.AuditAfterWriteError
+        with pytest.raises(error, match="changed during"):
+            audit.run_audited(settings, include_details=True, confirmed=confirmed)
+        assert output.exists() == (phase != "input")
+        changed = full if phase == "optimize" else delta
+        assert changed.read_text() == "another job"
