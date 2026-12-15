@@ -35,7 +35,8 @@ From the extracted folder:
 .\usdopt.cmd optimize --input "C:\path\asset.usda" --preset safe_publish
 ```
 
-Add `--audit` to a single-file optimization to compare the copy with its source
+Enable **Compare with Scene Audit** in the GUI or add `--audit` to a single-file
+optimization to compare the copy with its source
 using a separate [USD Scene Audit](https://github.com/Ahmed-Hindy/usd-scene-audit)
 installation. The [audit setup guide](docs/gui.md#compare-the-input-and-output)
 covers the executable path, reports and exit codes.

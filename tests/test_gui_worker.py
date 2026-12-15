@@ -2,7 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from usd_optimize_app.audit import AuditAfterWriteError
+from usd_optimize_app.audit_results import AuditComparison
 from usd_optimize_app.backend import OptimizeJobSettings
+from usd_optimize_app.errors import OptimizeError
 from usd_optimize_app.gui import job_worker
 from usd_optimize_app.gui.job_worker import (
     InputDiagnosticsThread,
@@ -182,3 +185,49 @@ def test_read_log_tail_spans_multiple_blocks(monkeypatch, tmp_path: Path) -> Non
     monkeypatch.setattr(job_worker, "_LOG_TAIL_BLOCK_BYTES", 16)
 
     assert _read_log_tail(log_path, max_lines=2) == "line 98\nline 99"
+
+
+@pytest.mark.parametrize("outcome", ["passed", "gate", "preflight", "post_write", "invalid"])
+def test_audit_and_copy_outcomes_are_separate(monkeypatch, tmp_path, outcome):
+    source = tmp_path / "input.usda"
+    source.touch()
+    output = tmp_path / "output.usda"
+    result = OptimizeResult(source, output, "safe_publish", True, 0, [])
+    comparison = AuditComparison(0, 0, 0, (), outcome != "gate", tmp_path / "result.json")
+    settings = OptimizeJobSettings(source, output, "safe_publish", prim_paths=("/World",))
+    worker = OptimizeJobThread(settings, audit_snapshot={})
+    events = []
+    worker.audit_completed.connect(lambda data: events.append(("comparison", data)))
+    worker.audit_failed.connect(lambda message: events.append(("audit_error", message)))
+    worker.succeeded.connect(lambda value: events.append(("saved", value)))
+    worker.failed.connect(lambda message: events.append(("failure", message)))
+
+    def run(request, *, stream, include_details, confirmed):
+        assert confirmed == {}
+        assert include_details
+        assert request.cancel_event is not None
+        assert request.prim_paths == ("/World",)
+        if outcome == "preflight":
+            raise OptimizeError("no executable")
+        if outcome == "post_write":
+            raise AuditAfterWriteError(result, "cancelled after save")
+        return result, int(outcome == "gate")
+
+    def load(path, status):
+        assert path == output
+        assert status == int(outcome == "gate")
+        if outcome == "invalid":
+            raise OptimizeError("malformed report")
+        return comparison
+
+    monkeypatch.setattr(job_worker, "run_audited", run)
+    monkeypatch.setattr(job_worker, "load_comparison", load)
+    worker.run()
+    if outcome == "preflight":
+        assert events == [("failure", "no executable")]
+    elif outcome == "post_write":
+        assert events == [("audit_error", "cancelled after save"), ("saved", result)]
+    elif outcome == "invalid":
+        assert events == [("audit_error", "malformed report"), ("saved", result)]
+    else:
+        assert events == [("comparison", comparison), ("saved", result)]

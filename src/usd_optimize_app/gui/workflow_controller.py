@@ -6,9 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QTreeWidgetItemIterator
 
+from usd_optimize_app.audit import DestinationSnapshot, snapshot_destinations
+from usd_optimize_app.audit_results import AuditComparison, audit_paths
 from usd_optimize_app.backend import (
     InputInspection,
     OptimizeJobSettings,
@@ -70,6 +73,7 @@ class WorkflowController(QObject):
         )
         self._inspection_controller.diagnostics_failed.connect(self._on_input_diagnostics_failed)
         self._active_job: OptimizeJobThread | None = None
+        self._audit_outcome: tuple[str, str] | None = None
         self._environment_usable = False
         self._shutting_down = False
         self._input_dirty = False
@@ -120,6 +124,7 @@ class WorkflowController(QObject):
 
     def handle_input_edited(self) -> None:
         """Invalidate stage state while source text is being typed."""
+        self._results_panel.hide_audit()
         if not self._input_dirty:
             self._inspection_controller.reset()
         self._input_dirty = True
@@ -173,18 +178,38 @@ class WorkflowController(QObject):
         if not input_text:
             self._show_error("Choose an input USD path.")
             return
-        if not self._confirm_output_replacement(preset, Path(input_text)):
+        output_path = self._effective_output_path()
+        confirmed = None
+        if output_path is not None and self._workflow_panel.audit_checkbox.isChecked():
+            output = output_path.resolve()
+            if output == Path(input_text).expanduser().resolve():
+                self._show_error("Scene Audit requires a separate output USD. Choose another path.")
+                return
+            try:
+                confirmed = snapshot_destinations(output, *audit_paths(output))
+            except OSError as exc:
+                self._show_error(str(exc))
+                return
+            if confirmed and not self._confirm_replacement(
+                "Confirm file replacement",
+                "Replace these files for the audited run?\n\n" + "\n".join(map(str, confirmed)),
+            ):
+                return
+        elif not self._confirm_output_replacement(preset, Path(input_text)):
             return
         self._preferences.save_input_path(input_text)
         settings = OptimizeJobSettings(
             input_path=Path(input_text),
-            output_path=self._effective_output_path(),
+            output_path=output_path,
             preset_name=preset.name,
-            force=True,
+            force=bool(confirmed) if confirmed is not None else True,
             write_output=preset.risk != "diagnostic",
             prim_paths=self._results_panel.selected_paths,
         )
-        self._start_job(settings)
+        if confirmed is not None:
+            self._start_job(settings, confirmed=confirmed)
+        else:
+            self._start_job(settings)
 
     def cancel_job(self) -> None:
         """Request cancellation of the active job."""
@@ -227,6 +252,27 @@ class WorkflowController(QObject):
         self._workflow_panel.cancel_requested.connect(self.cancel_job)
         self._workflow_panel.open_output_requested.connect(self.open_output_folder)
         self._results_panel.scope_changed.connect(self.handle_scope_changed)
+        self._results_panel.audit_view.prim_requested.connect(self._select_audit_prim)
+
+    def _select_audit_prim(self, path: str) -> None:
+        """Select the exact input prim without widening scope on a missing path."""
+        panel = self._results_panel
+        prim_path = path.partition(".")[0]
+        items = QTreeWidgetItemIterator(panel.scene_tree)
+        while item := items.value():
+            if item.data(0, Qt.ItemDataRole.UserRole) == prim_path:
+                panel.scene_filter_edit.clear()
+                panel.scene_tree.clearSelection()
+                panel.scene_tree.setCurrentItem(item)
+                item.setSelected(True)
+                panel.show_scene()
+                panel.scene_tree.scrollToItem(item)
+                panel.scene_tree.setFocus()
+                return
+            items += 1
+        panel.audit_view.set_navigation_message(
+            "This prim is absent from the loaded input hierarchy. Selection is unchanged."
+        )
 
     def _load_saved_paths(self) -> None:
         saved_paths = self._preferences.load_paths()
@@ -247,6 +293,7 @@ class WorkflowController(QObject):
     def _inspect_input(self) -> None:
         input_text = self._workflow_panel.input_path
         self._input_dirty = False
+        self._results_panel.hide_audit()
         self._last_inspected_input = input_text
         self._latest_result_summary = "No workflow run yet."
         if not input_text:
@@ -488,10 +535,16 @@ class WorkflowController(QObject):
             "Confirm output replacement", f"Replace the existing output file?\n\n{resolved_output}"
         )
 
-    def _start_job(self, settings: OptimizeJobSettings) -> None:
+    def _start_job(
+        self, settings: OptimizeJobSettings, *, confirmed: DestinationSnapshot | None = None
+    ) -> None:
         self._results_panel.clear_log()
         self._latest_result_summary = "Running…"
-        self._active_job = OptimizeJobThread(settings)
+        self._audit_outcome = None
+        self._results_panel.hide_audit()
+        self._active_job = OptimizeJobThread(settings, audit_snapshot=confirmed)
+        self._active_job.audit_completed.connect(self._on_audit_completed)
+        self._active_job.audit_failed.connect(self._on_audit_failed)
         self._run_started_at = monotonic()
         self._job_outcome = None
         self._active_job.output_received.connect(
@@ -509,12 +562,31 @@ class WorkflowController(QObject):
         self._set_status("Workflow running…", "info")
         self._active_job.start()
 
+    def _on_audit_completed(self, comparison: AuditComparison) -> None:
+        self._results_panel.audit_view.set_comparison(comparison)
+        self._audit_outcome = (
+            ("Audit passed", "success") if comparison.passed else ("Audit failed", "error")
+        )
+
+    def _on_audit_failed(self, message: str) -> None:
+        self._results_panel.audit_view.set_error(message)
+        self._audit_outcome = ("Audit incomplete", "warning")
+        append_log_text(self._results_panel.log_edit, f"\nAudit incomplete: {message}\n")
+
     def _on_job_succeeded(self, result: OptimizeResult, *, write_output: bool = True) -> None:
-        append_log_text(self._results_panel.log_edit, "\nFinished successfully.\n")
+        if self._audit_outcome is None:
+            append_log_text(self._results_panel.log_edit, "\nFinished successfully.\n")
         if not write_output:
             self._show_diagnostics(result)
             return
         self._latest_result_summary = self._format_write_result_summary(result)
+        if self._audit_outcome is not None:
+            status, kind = self._audit_outcome
+            self._latest_result_summary += f" · {status}"
+            self._job_outcome = (f"Optimized copy saved · {status}", kind)
+            self._refresh_presentation()
+            self._results_panel.show_audit()
+            return
         self._job_outcome = ("Optimized copy completed", "success")
         self._results_panel.show_overview(expand=True)
         self._refresh_presentation()
