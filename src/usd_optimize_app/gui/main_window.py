@@ -179,7 +179,7 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         """Accept a local USD file dropped anywhere on the application shell."""
-        if any(
+        if self._controller.active_job is None and any(
             url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in SUPPORTED_USD_EXTENSIONS
             for url in event.mimeData().urls()
         ):
@@ -194,6 +194,9 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event) -> None:  # noqa: N802
         """Commit the first supported local USD file dropped on the shell."""
         self._set_drag_active(False)
+        if self._controller.active_job is not None:
+            event.ignore()
+            return
         for url in event.mimeData().urls():
             if not url.isLocalFile():
                 continue

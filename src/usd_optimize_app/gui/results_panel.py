@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from usd_optimize_app.gui.audit_view import AuditView
 from usd_optimize_app.gui.log_view import configure_log_view
 from usd_optimize_app.gui.scene_graph_view import (
     configure_scene_tree,
@@ -81,6 +82,16 @@ class ResultsPanel(QFrame):
         """Select the hierarchy drill-down."""
         self.set_details_expanded(True)
         self.tabs.setCurrentWidget(self.scene_tab)
+
+    def show_audit(self) -> None:
+        """Reveal the latest comparison next to the workflow results."""
+        self.set_details_expanded(True)
+        self.tabs.setTabVisible(self.audit_tab_index, True)
+        self.tabs.setCurrentWidget(self.audit_view)
+
+    def hide_audit(self) -> None:
+        """Hide comparison data that no longer belongs to the active run."""
+        self.tabs.setTabVisible(self.audit_tab_index, False)
 
     def show_analysis(self) -> None:
         """Select the structured analysis drill-down."""
@@ -238,6 +249,9 @@ class ResultsPanel(QFrame):
         scene_layout.addWidget(self.scene_tree, stretch=1)
         self.scene_tab_index = self.tabs.addTab(self.scene_tab, "Scene")
 
+        self.audit_view = AuditView()
+        self.audit_tab_index = self.tabs.addTab(self.audit_view, "Audit")
+        self.tabs.setTabVisible(self.audit_tab_index, False)
         self.analysis_tab_index = self.tabs.addTab(self.analysis_edit, "Analysis")
         self.tabs.setTabVisible(self.analysis_tab_index, False)
         self.tabs.addTab(self.log_edit, "Log")

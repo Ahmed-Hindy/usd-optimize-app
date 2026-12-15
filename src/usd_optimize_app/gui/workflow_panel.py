@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -138,6 +139,8 @@ class WorkflowPanel(QFrame):
         )
         self.output_browse_button.setEnabled(enabled)
         self.open_output_button.setEnabled(enabled)
+        self.audit_box.setVisible(not is_diagnostic)
+        self.audit_checkbox.setEnabled(enabled)
 
     def set_form_state(self, state: WorkflowFormState) -> None:
         """Render input readiness and the run/cancel control state."""
@@ -219,6 +222,20 @@ class WorkflowPanel(QFrame):
         self.open_output_button.setToolTip("Open output folder")
         self.open_output_button.setAccessibleName("Open output folder")
         self.open_output_button.setFixedSize(34, 34)
+        self.audit_box = QFrame()
+        self.audit_box.setObjectName("SummaryBox")
+        audit_layout = QVBoxLayout(self.audit_box)
+        audit_layout.setContentsMargins(12, 10, 12, 10)
+        audit_layout.setSpacing(4)
+        self.audit_checkbox = QCheckBox("Compare with Scene Audit")
+        self.audit_checkbox.setToolTip(
+            "Requires the separate usd-audit CLI. The source and output must be different files."
+        )
+        audit_layout.addWidget(self.audit_checkbox)
+        hint = QLabel("Check the optimized copy for new, fixed and unchanged findings.")
+        hint.setObjectName("SectionHint")
+        hint.setWordWrap(True)
+        audit_layout.addWidget(hint)
         self.run_button = QPushButton("Run workflow")
         self.run_button.setObjectName("PrimaryButton")
         self.run_button.setToolTip("Run the selected workflow (Ctrl+Enter)")
@@ -284,6 +301,7 @@ class WorkflowPanel(QFrame):
         steps_stack.addWidget(operations_label)
         steps_stack.addWidget(self.operation_list)
         layout.addLayout(steps_stack)
+        layout.addWidget(self.audit_box)
 
         layout.addStretch(1)
 
@@ -327,6 +345,8 @@ class WorkflowPanel(QFrame):
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._activate_run_shortcut)
 
     def _browse_input(self) -> None:
+        if self._running:
+            return
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Choose USD file", self._initial_browse_dir(self.input_path), FILE_DIALOG_FILTER
         )

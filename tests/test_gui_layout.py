@@ -37,7 +37,8 @@ def test_panels_own_layout_and_summary_led_tab_order(window: MainWindow) -> None
     assert workflow.output_row.itemAt(2).widget() is workflow.open_output_button
     assert isinstance(workflow.open_output_button, QToolButton)
     assert workflow.open_output_button.accessibleName() == "Open output folder"
-    assert tab_names == ["Overview", "Scene", "Analysis", "Log"]
+    assert tab_names == ["Overview", "Scene", "Audit", "Analysis", "Log"]
+    assert not results.tabs.isTabVisible(results.audit_tab_index)
     assert results.tabs.currentWidget() is results.overview_tab
     assert results.tabs.isHidden()
     assert not results.compact_summary.isHidden()

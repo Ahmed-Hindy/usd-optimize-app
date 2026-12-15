@@ -5,19 +5,22 @@ from __future__ import annotations
 import json
 from contextlib import suppress
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
+from usd_optimize_app.audit import AuditAfterWriteError, run_audited
+from usd_optimize_app.audit_results import load_comparison
 from usd_optimize_app.backend import (
     OptimizeJobSettings,
     build_optimize_request,
     read_inspection,
     run_optimize_job,
 )
-from usd_optimize_app.models import OptimizeResult
+from usd_optimize_app.models import OptimizeRequest, OptimizeResult
 from usd_optimize_app.usd_runner import run_optimization
 
 MAX_LOG_TAIL_LINES = 80
@@ -28,11 +31,14 @@ class OptimizeJobThread(QThread):
     """Run one optimization job without blocking the GUI thread."""
 
     output_received = Signal(str)
+    audit_completed = Signal(object)
+    audit_failed = Signal(str)
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, settings: OptimizeJobSettings) -> None:
+    def __init__(self, settings: OptimizeJobSettings, *, audit: bool = False) -> None:
         super().__init__()
+        self._audit = audit
         self._cancel_event = Event()
         self._streamed_output = False
         self._settings = replace(
@@ -60,13 +66,30 @@ class OptimizeJobThread(QThread):
                 )
             else:
                 self.output_received.emit("Scope: entire stage.\n")
-            result = run_optimization(request)
+            result = self._run_audited(request) if self._audit else run_optimization(request)
         except Exception as error:
             self.failed.emit(str(error))
             return
 
         self._emit_result_summary(result)
         self.succeeded.emit(result)
+
+    def _run_audited(self, request: OptimizeRequest) -> OptimizeResult:
+        """Report copy success independently of the output audit and its policy gate."""
+        summary = StringIO()
+        try:
+            result, status = run_audited(request, stream=summary, include_details=True)
+        except AuditAfterWriteError as exc:
+            self.audit_failed.emit(str(exc))
+            return exc.result
+        self.output_received.emit(summary.getvalue())
+        try:
+            comparison = load_comparison(result.output_path, status)
+        except Exception as exc:
+            self.audit_failed.emit(str(exc))
+        else:
+            self.audit_completed.emit(comparison)
+        return result
 
     def _emit_result_summary(self, result: OptimizeResult) -> None:
         if not self._settings.write_output:
