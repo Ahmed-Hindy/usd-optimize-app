@@ -12,7 +12,7 @@ Clean up OpenUSD scenes, inspect geometry, and find overlapping meshes. The Wind
 
 By default, the app saves an optimized copy beside the original. To work on just part of a scene, select prims in the **Scene** tab. **Clear selection** restores the whole scene.
 
-![Safe Cleanup and the scene hierarchy in USD Optimize App](a.png)
+![USD Optimize App v0.4.0 with Safe Cleanup selected and stage statistics in the Overview tab](docs/screenshots/v0.4.0/overview.png)
 
 ## Choose a workflow
 
@@ -22,6 +22,19 @@ By default, the app saves an optimized copy beside the original. To work on just
 | **Geometry Optimization** | Updates bounding boxes and reduces redundant geometry data. |
 | **Find Overlaps** | Lists intersecting meshes without changing the scene. |
 
-The **Overview** tab shows prim, face, and vertex counts. To see which issues appeared or disappeared after optimization, [set up the optional Scene Audit tool](docs/gui.md#compare-the-input-and-output).
+## Compare with Scene Audit
+
+After [setting up the optional Scene Audit tool](docs/gui.md#compare-the-input-and-output), check **Compare with Scene Audit** before running Safe Cleanup or Geometry Optimization. The **Audit** tab shows new, fixed, and unchanged findings. Filter by severity to focus on errors or warnings.
+
+![The Audit tab shows a successful optimization with 67 unchanged findings and no new or fixed findings](docs/screenshots/v0.4.0/scene-audit.png)
+
+<details>
+<summary>Find an affected prim in the scene</summary>
+
+Choose a finding and click **Select prim**. The **Scene** tab opens with that prim selected for the next run.
+
+![The Scene tab highlights the Sun light selected from the audit results](docs/screenshots/v0.4.0/selected-prim.png)
+
+</details>
 
 [Operations](docs/operations.md) · [Build from source](docs/development.md) · [Apache 2.0 license](LICENSE)
