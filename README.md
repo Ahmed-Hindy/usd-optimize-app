@@ -1,52 +1,27 @@
 # USD Optimize App
 
-A standalone CLI and GUI for optimizing OpenUSD scenes with NVIDIA's `usd-optimize` runtime.
+Clean up OpenUSD scenes, inspect geometry, and find overlapping meshes. The Windows app includes NVIDIA’s USD Optimize runtime and works without a separate Python installation.
 
-![USD](https://img.shields.io/badge/file%20format-USD-6B5B95)
-![PySide6](https://img.shields.io/badge/interface-PySide6-41CD52?logo=qt&logoColor=white)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+**[Download for Windows x64](https://github.com/Ahmed-Hindy/usd-optimize-app/releases/latest)** · [User guide](docs/gui.md) · [Command line](docs/gui.md#using-the-cli)
 
-![USD Optimize App interface showing the Safe Cleanup workflow and scene hierarchy](a.png)
+## Optimize your first scene
 
-## Quick Start
+1. Extract the ZIP to a short path such as `C:\USD`. Long paths can prevent Windows from loading the app.
+2. Open `usdopt-gui.cmd` and drag in a `.usd`, `.usda`, or `.usdc` file.
+3. Choose **Safe Cleanup**, check the output path, and click **Run workflow**.
 
-1. Download the Windows ZIP from [Releases](https://github.com/Ahmed-Hindy/usd-optimize-app/releases) and extract the folder.
-2. Run `usdopt-gui.cmd`.
-3. Open a `.usd`, `.usda`, or `.usdc` file, pick a workflow, and click **Run**.
+By default, the app saves an optimized copy beside the original. To work on just part of a scene, select prims in the **Scene** tab. **Clear selection** restores the whole scene.
 
-The portable package bundles Python, PySide6, and NVIDIA `usd-optimize` v1.4.0 (OpenUSD 26.08)—nothing else to install.
+![Safe Cleanup and the scene hierarchy in USD Optimize App](a.png)
 
-## Workflows
+## Choose a workflow
 
-| Workflow | Preset ID | What it does |
-| --- | --- | --- |
-| **Safe Cleanup** | `safe_publish` | Recomputes bounds and removes redundant primvars, materials, and duplicate time samples without changing hierarchy or mesh topology. |
-| **Geometry Optimization** | `geometry_optimization` | Recomputes bounds and optimizes primvar storage across the stage or selected prims. |
-| **Inspect Stage** | `diagnostics` | Collects prim, face, and vertex statistics automatically when a stage is loaded. |
-| **Find Overlaps** | `find_overlaps` | Detects intersecting meshes on the CPU without modifying the scene. |
+| Workflow | What it does |
+| --- | --- |
+| **Safe Cleanup** | Removes redundant materials, geometry attributes, and animation samples while preserving the scene hierarchy and mesh topology. |
+| **Geometry Optimization** | Updates bounding boxes and reduces redundant geometry data. |
+| **Find Overlaps** | Lists intersecting meshes without changing the scene. |
 
-Select prims in the **Scene** tree to optimize only those hierarchies, or clear the selection to run across the entire stage. When scoped to selected prims, **Safe Cleanup** automatically skips material deduplication so materials shared outside the selection aren't affected.
+The **Overview** tab shows prim, face, and vertex counts. To see which issues appeared or disappeared after optimization, [set up the optional Scene Audit tool](docs/gui.md#compare-the-input-and-output).
 
-## CLI
-
-From the extracted folder:
-
-```powershell
-.\usdopt.cmd optimize --input "C:\path\asset.usda" --preset safe_publish
-```
-
-Enable **Compare with Scene Audit** in the GUI or add `--audit` to a single-file
-optimization to compare the copy with its source
-using a separate [USD Scene Audit](https://github.com/Ahmed-Hindy/usd-scene-audit)
-installation. The [audit setup guide](docs/gui.md#compare-the-input-and-output)
-covers the executable path, reports and exit codes.
-
-## Documentation
-
-- [User & CLI Guide](docs/gui.md)
-- [Operations & Support Reference](docs/operations.md)
-- [Development & Packaging Guide](docs/development.md)
-
-## License
-
-Apache-2.0. See [LICENSE](LICENSE).
+[Operations](docs/operations.md) · [Build from source](docs/development.md) · [Apache 2.0 license](LICENSE)
