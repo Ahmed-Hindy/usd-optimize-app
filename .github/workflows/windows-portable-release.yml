@@ -52,11 +52,24 @@ jobs:
           uv run ruff check src tests tools/build_windows_portable.py
           uv run pytest
 
+      - name: Resolve NVIDIA runtime and published checksum
+        id: upstream
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api "repos/NVIDIA-Omniverse/usd-optimize/releases/tags/$env:USD_OPTIMIZE_RELEASE_TAG" | ConvertFrom-Json
+          $assets = @($release.assets | Where-Object { $_.name -like $env:USD_OPTIMIZE_ASSET_PATTERN })
+          if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[0-9a-f]{64}$') {
+            throw "Expected one NVIDIA archive with a published SHA-256 digest."
+          }
+          "sha256=$($assets[0].digest.Substring(7))" >> $env:GITHUB_OUTPUT
+
       - name: Restore NVIDIA runtime cache
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}\usd-optimize-release
-          key: usd-optimize-${{ runner.os }}-${{ env.USD_OPTIMIZE_RELEASE_TAG }}-usd26.08-py3.12
+          key: usd-optimize-${{ runner.os }}-${{ steps.upstream.outputs.sha256 }}
 
       - name: Download NVIDIA usd-optimize runtime
         id: runtime
@@ -78,6 +91,9 @@ jobs:
           if ($archives.Count -ne 1) {
             throw "Expected exactly one NVIDIA runtime archive, found $($archives.Count)."
           }
+          if ((Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash -ne "${{ steps.upstream.outputs.sha256 }}") {
+            throw "NVIDIA archive checksum mismatch."
+          }
           $licenseResponse = gh api "repos/NVIDIA-Omniverse/usd-optimize/contents/LICENSE?ref=$env:USD_OPTIMIZE_RELEASE_TAG" | ConvertFrom-Json
           $licenseBytes = [Convert]::FromBase64String(($licenseResponse.content -replace "`n", ""))
           $licensePath = Join-Path $downloadDirectory "LICENSE"
@@ -97,6 +113,15 @@ jobs:
             --usd-optimize-version "$($env:USD_OPTIMIZE_RELEASE_TAG.TrimStart('v'))" `
             --usd-optimize-license "${{ steps.runtime.outputs.license }}" `
             --smoke-input tests/fixtures/teapot/teapot.usd
+
+      - name: Verify checksum, version and extracted launchers
+        shell: pwsh
+        run: |
+          $version = (uv version --short).Trim()
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag does not match the app version."
+          }
+          ./tools/verify_windows_portable.ps1 -Archive "dist/usd-optimize-app-$version-windows-x86_64.zip" -AppVersion $version -RuntimeVersion ($env:USD_OPTIMIZE_RELEASE_TAG.TrimStart('v'))
 
       - name: Report artifact sizes
         shell: pwsh
